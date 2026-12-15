@@ -104,6 +104,7 @@ There is no app to install: this repository is the product, a folder of instruct
 | `/afk` | Keeps the crew going while you are away |
 | `/quiet` | Keeps routine updates out of the chat while you stay |
 | `/stow` | Saves what this session learned before you reset it |
+| `/projects` | Lists the projects registered in the active home |
 | `/lavish-url <url>` | Turns a web page into one you can mark up for the crew |
 | `/updatefirstmate` | Updates firstmate and its second mates |
 
