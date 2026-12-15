@@ -1,0 +1,20 @@
+ ▐▛███▛█   Claude Code v2.1.346
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   ~/.no-mistakes/worktrees/181bb58d1089/01M9VT00N904E0RW2DBMY4S788
+⚠ Code Mode (experimental) isn't available: for now it only works in the terminal, with claude -p, and in Agent SDK apps, and not in cloud, remote, or prewarmed sessions. Starting with the ordinary
+  tools.
+❯ /clear
+❯ /projects
+  Read 1 file
+⏺ Captain, the registry in this Firstmate home is empty, so 0 projects are registered.
+  The project list file exists and opened fine. It just has no entries in it.
+  Next: tell me which repo to add, and I'll register it.
+✻ Baked for 14s · done 10:00 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ add project tc-api
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [Opus 5.5 | Team] │ 01M9VT00N904E0RW2DBMY4S788 git:(HEAD) │ ⏱️  <1m
+  Context ███░░░░░░░ 28% │ Usage ░░░░░░░░░░ 1% (resets in 5h) | ██░░░░░░░░ 23% (resets in 4d 1h)
+  2 CLAUDE.md | 6 MCPs | 21 hooks
+  ✓ Bash ×1
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 7 agents

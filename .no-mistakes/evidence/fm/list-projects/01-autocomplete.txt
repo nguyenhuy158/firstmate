@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.346
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   ~/.no-mistakes/worktrees/181bb58d1089/01M9VT00N904E0RW2DBMY4S788
+
+⚠ Code Mode (experimental) isn't available: for now it only works in the terminal, with claude -p, and in Agent SDK apps, and not in cloud, remote, or prewarmed sessions. Starting with the ordinary
+  tools.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /projects                                          Show the current Firstmate home's registered projects and their count when /projects is invoked. (project)
+    /run                                               Launch this project’s app to see your change working
+    /lavish-url                                        Capture a web page URL into an armed, annotatable Lavish review snapshot and route its feedback to the owning project's backlog. Use when the
+                                                       captain invokes /lavish-url &lt;url&gt; [--mobile] or asks to review, annotate, or mark up a live or local website page in Lavish. Also use on…
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /projects
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [Opus 5.5 | Team] │ 01M9VT00N904E0RW2DBMY4S788 git:(HEAD)
+  Context ░░░░░░░░░░ 0% │ Usage ███░░░░░░░ 30% (resets in 4m) | ██░░░░░░░░ 23% (resets in 4d 1h)
+  2 CLAUDE.md | 6 MCPs | 21 hooks
+  ⏵⏵ auto mode on (shift+tab to cycle)

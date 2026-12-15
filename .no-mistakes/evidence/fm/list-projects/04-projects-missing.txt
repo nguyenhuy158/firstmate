@@ -1,0 +1,21 @@
+ ▐▛███▛█   Claude Code v2.1.346
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   ~/.no-mistakes/worktrees/181bb58d1089/01M9VT00N904E0RW2DBMY4S788
+⚠ Code Mode (experimental) isn't available: for now it only works in the terminal, with claude -p, and in Agent SDK apps, and not in cloud, remote, or prewarmed sessions. Starting with the ordinary
+  tools.
+❯ /clear
+❯ /projects
+  Read 1 file · 1 failed
+⏺ Captain, the project list is unavailable: no registry was found in the active Firstmate home.
+  - Home in use: FM_HOME points to a temporary test home (/var/folders/.../fm-lab.4FIHCV), not your usual one.
+  - Registry: data/projects.md doesn't exist there, so I can't give a project count.
+  Next step: run unset FM_HOME in this shell, then run /projects again to read the registry in this checkout.
+✻ Worked for 16s · done 10:01 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ unset FM_HOME and run /projects again
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [Opus 5.5 | Team] │ 01M9VT00N904E0RW2DBMY4S788 git:(HEAD) │ ⏱️  <1m
+  Context ███░░░░░░░ 28% │ Usage ░░░░░░░░░░ 1% (resets in 4h 59m) | ██░░░░░░░░ 23% (resets in 4d)
+  2 CLAUDE.md | 6 MCPs | 21 hooks
+  ✓ Bash ×1
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 7 agents
