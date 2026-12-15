@@ -1953,3 +1953,30 @@ test_crewmate_scaffolds_open_with_status_then_work
 test_status_first_opening_is_off_by_default
 test_repository_positional_is_scout_optional_and_ship_required
 test_missing_task_id_is_refused
+
+test_worker_merge_briefs() {
+  local home="$TMP_ROOT/worker-merge" brief
+  mkdir -p "$home/data" "$home/config" "$home/projects"
+  git init -q "$home/projects/tc-api"
+  git -C "$home/projects/tc-api" remote add origin git@github.com:Techcoop-vn/tc-api.git
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" direct tc-api --mode direct-PR >/dev/null || fail 'worker direct brief'
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" pipeline Techcoop-vn/techcoop-infrastructure --mode no-mistakes --pr manual >/dev/null || fail 'worker pipeline brief'
+  for brief in "$home/data/direct/brief.md" "$home/data/pipeline/brief.md"; do
+    assert_grep ' merge=worker' "$brief" 'missing worker delivery contract'
+    assert_grep 'fm-worker-merge.sh' "$brief" 'missing worker gate'
+    assert_grep "Never use \`gh pr merge\` or \`--admin\`" "$brief" 'missing bypass prohibition'
+    assert_grep 'Run the merge gate' "$brief" 'missing final gate'
+    if grep -Fq 'Never merge a PR' "$brief"; then fail "conflicting merge rule"; fi
+  done
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" other different/tc-api --mode direct-PR >/dev/null || fail 'off-list brief'
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" release tc-api --mode direct-PR --base-branch release >/dev/null || fail 'release brief'
+  : > "$home/config/worker-merge-repos"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" disabled tc-api --mode direct-PR >/dev/null || fail 'empty allowlist brief'
+  for brief in "$home/data/other/brief.md" "$home/data/release/brief.md" "$home/data/disabled/brief.md"; do
+    assert_grep 'Never merge a PR' "$brief" 'expected firstmate-only merge authority'
+    if grep -Fq 'merge=worker' "$brief"; then fail "unexpected worker contract"; fi
+  done
+  pass 'worker merge rules and delivery contracts follow the GitHub project and home config'
+}
+
+test_worker_merge_briefs

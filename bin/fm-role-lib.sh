@@ -542,3 +542,29 @@ fm_role_gate_self_publish() {
   FM_ROLE_PUB_DENIAL="this home runs as firstmate user/operator and holds no publication authority for $FM_ROLE_PUB_TARGET"
   return 1
 }
+
+fm_worker_merge_allowed() {
+  local config=$1 repo=$2
+  local allowlist="$config/worker-merge-repos"
+  local default_repos=(Techcoop-vn/tc-api Techcoop-vn/techcoop-infrastructure)
+  [[ "$repo" =~ ^[[:alnum:]-]+/[[:alnum:]_.-]+$ ]] || return 1
+  if [ -e "$allowlist" ] || [ -L "$allowlist" ]; then
+    [ -f "$allowlist" ] && [ ! -L "$allowlist" ] && grep -Fix -- "$repo" "$allowlist" >/dev/null
+  else
+    printf '%s\n' "${default_repos[@]}" | grep -Fix -- "$repo" >/dev/null
+  fi
+}
+
+fm_worker_merge_command() {
+  local mode=$1 forge=$2 base=$3 project=$4 repo=$5 task=$6 target
+  [ "$mode" != local-only ] && [ "$forge" = none ] && [ -z "$base" ] || return 0
+  if [ -n "$project" ]; then
+    target=$(fm_role_publication_target "$project")
+  elif [[ "$repo" == */* ]]; then
+    target="github.com/$repo"
+  else
+    target=$(fm_role_publication_target "$FM_HOME/projects/$repo")
+  fi
+  [[ "$target" == github.com/* ]] && fm_worker_merge_allowed "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" "${target#*/}" || return 0
+  printf 'FM_HOME=%q %q %q <pr-url>' "$FM_HOME" "$SCRIPT_DIR/fm-worker-merge.sh" "$task"
+}

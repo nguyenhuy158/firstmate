@@ -2786,6 +2786,19 @@ Firstmate passes it to `bin/fm-brief.sh --pr manual` at intake the same way it p
 The generated brief then has the worker pass `--skip pr,ci` on every `no-mistakes axi run`, write the PR title and body itself, open or update the PR with `gh-axi`, and wait for the PR's checks; `bin/fm-dod-lib.sh` owns that text.
 The token is the thin registry form of no-mistakes' own keep-text option, [kunchenguid/no-mistakes#1648](https://github.com/kunchenguid/no-mistakes/issues/1648), and is meant to map onto it once that exists.
 
+## Worker merges (config/worker-merge-repos)
+
+This fork grants ship workers standing approval to squash their own GitHub PRs in `Techcoop-vn/tc-api` and `Techcoop-vn/techcoop-infrastructure`.
+An optional local `config/worker-merge-repos` regular file replaces these defaults with one case-insensitive `owner/repo` per line.
+An empty file disables worker merges.
+Use the project clone or the full GitHub repository name when generating a brief so the rule can identify the target.
+Other repositories and tasks targeting a non-default base retain firstmate's merge path.
+
+Run `FM_HOME=<home> bin/fm-worker-merge.sh <task-id> <pr-url>` from the Firstmate checkout.
+The gate checks the task branch and commit, an open and mergeable non-draft PR against the default branch, reported green checks, every review thread resolved, a current-head approval by a user other than the author, and no standing request for changes.
+It passes the verified head to `bin/fm-pr-merge.sh` for a squash merge without waivers, branch updates or administrator privileges.
+A refusal leaves the decision with firstmate and does not alter `yolo`.
+
 ## GitHub Enterprise hosts (config/github-hosts)
 
 `config/github-hosts` is an optional local, gitignored file naming the GitHub Enterprise hosts whose pull request URLs this home accepts, one lowercase hostname per line, such as `leadsonline.ghe.com`.
