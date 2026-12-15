@@ -283,6 +283,17 @@ case "${1:-} ${2:-}" in
     exit "$merge_rc"
     ;;
   "api graphql")
+    case "$*" in
+      *--paginate*contexts*)
+        jq -c --slurpfile live "$FM_TEST_GH_VIEW_JSON" '
+          .data.repository.pullRequest.commits.nodes[0].commit = {
+            oid:$live[0].headRefOid, statusCheckRollup:{contexts:{
+              totalCount:($live[0].statusCheckRollup | length),
+              pageInfo:{hasNextPage:false}, nodes:$live[0].statusCheckRollup}}}' "$FM_STATE_OVERRIDE/checks"
+        exit $? ;;
+      *--paginate*reviewThreads*) cat "$FM_STATE_OVERRIDE/threads"; exit $? ;;
+      *--paginate*reviews*) cat "$FM_STATE_OVERRIDE/reviews"; exit $? ;;
+    esac
     if [ -f "${FM_TEST_GH_GRAPHQL_FAIL:-}" ]; then
       echo 'error: could not reach the GitHub API' >&2
       exit 1
@@ -5791,3 +5802,89 @@ test_squash_summary_falls_back_to_repository_default
 test_squash_summary_caller_commit_text_wins
 test_squash_summary_leaves_gitlab_and_forgejo_untouched
 test_squash_summary_ignores_headings_inside_code_fences
+
+test_worker_merge_gate() (
+  local case_dir head worker_repo url worker_payload
+  PR_MERGE="$ROOT/bin/fm-worker-merge.sh"
+  case_dir=$(make_case worker-merge)
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  worker_repo=Techcoop-vn/tc-api
+  url="https://github.com/$worker_repo/pull/9"
+  git -C "$case_dir/wt" remote add origin "https://github.com/$worker_repo.git"
+  fm_write_meta "$case_dir/state/task-x1.meta" "window=fm-task-x1" "worktree=$case_dir/wt" \
+    "project=$case_dir/wt" "kind=ship" "mode=direct-PR" "branch=fm/task-x1"
+  add_gh_mocks "$case_dir" "$head"
+  worker_payload=$(jq -nc --arg head "$head" --arg worker_repo "$worker_repo" '
+    {author:{login:"reviewer",__typename:"User"},state:"APPROVED",commit:{oid:$head},
+     submittedAt:"2026-01-01T00:00:00Z",databaseId:1} as $approval
+    | {totalCount:1,pageInfo:{hasNextPage:false},nodes:[$approval]} as $page
+    | {data:{repository:{nameWithOwner:$worker_repo,defaultBranchRef:{name:"main"},pullRequest:{
+         state:"OPEN",isDraft:false,mergeable:"MERGEABLE",baseRefName:"main",
+         author:{login:"owner"},headRepository:{nameWithOwner:$worker_repo},headRefName:"fm/task-x1",
+         headRefOid:$head,reviewThreads:($page | .nodes=[{isResolved:true}]),reviews:$page}}}}')
+  worker_pages() {
+    jq -c "(.data.repository.pullRequest | ($1)) as \$pr | .data.repository.pullRequest = \$pr" <<< "$worker_payload" > "$case_dir/state/threads"
+    printf '%s\n' "$worker_payload" > "$case_dir/state/checks"
+    cp "$case_dir/state/threads" "$case_dir/state/reviews"
+    if [[ "$1" == .reviews* ]]; then
+      printf '%s\n' "$worker_payload" > "$case_dir/state/threads"
+    fi
+  }
+  worker_refused() {
+    local reason=$1
+    shift
+    if run_pr_merge "$case_dir" task-x1 "$@" > "$case_dir/result" 2>&1; then
+      fail "worker merge accepted $reason"
+    fi
+    grep -Fq "$reason" "$case_dir/result" || fail "expected $reason: $(cat "$case_dir/result")"
+    if grep -q '^pr merge ' "$case_dir/gh.log"; then fail "worker attempted merge despite $reason"; fi
+  }
+  worker_refused 'firstmate merges it' https://github.com/example/worker_repo/pull/9
+  worker_refused 'Usage:' "$url" --admin
+  worker_refused 'Usage:' "$url" --allow-red ci
+  worker_refused 'Usage:' "$url" --update-branch
+  worker_pages '.isDraft=true'
+  worker_refused 'draft' "$url"
+  worker_pages '.state="CLOSED"'
+  worker_refused 'not open' "$url"
+  worker_pages '.mergeable="UNKNOWN"'
+  worker_refused 'not mergeable' "$url"
+  worker_pages '.baseRefName="release"'
+  worker_refused 'not the default branch' "$url"
+  worker_pages '.headRefName="another-task"'
+  worker_refused 'wrong task branch' "$url"
+  worker_pages '.headRefOid="moved"'
+  worker_refused 'differs from task HEAD' "$url"
+  worker_pages '.'
+  write_github_red_json "$case_dir" "$head" ci
+  worker_refused 'checks not green' "$url"
+  write_github_rollup_json "$case_dir" "$head" '{"__typename":"StatusContext","context":"build","state":"PENDING"}'
+  worker_refused 'checks not green' "$url"
+  write_github_rollup_json "$case_dir" "$head"
+  worker_refused 'no checks reported' "$url"
+  write_github_live_json "$case_dir" "$head"
+  worker_pages '.reviewThreads.pageInfo.hasNextPage=true'
+  worker_refused 'incomplete reviewThreads' "$url"
+  worker_pages '.reviewThreads.totalCount=2 | (.reviewThreads.pageInfo.hasNextPage=true, .reviewThreads.nodes[0].isResolved=false)'
+  worker_refused '1 unresolved review threads' "$url"
+  worker_pages '.reviews |= (.totalCount=0 | .nodes=[])'
+  worker_refused 'no non-author approval' "$url"
+  worker_pages '.reviews.nodes[0].commit.oid="old"'
+  worker_refused 'no non-author approval' "$url"
+  worker_pages '.reviews.nodes[0].author.login="Owner"'
+  worker_refused 'no non-author approval' "$url"
+  worker_pages '.reviews.nodes[0].author.__typename="Bot"'
+  worker_refused 'no non-author approval' "$url"
+  worker_pages '.reviews.totalCount=2 | (.reviews.pageInfo.hasNextPage=true, .reviews.nodes[0] |= (.state="CHANGES_REQUESTED" | .author.login="other"))'
+  worker_refused 'changes requested by other' "$url"
+  worker_pages '.reviews.totalCount=2 | ((.reviews.pageInfo.hasNextPage=true | .reviews.nodes[0] |= (.state="CHANGES_REQUESTED" | .databaseId=0)), .)'
+  : > "$case_dir/home/config/worker-merge-repos"
+  worker_refused 'firstmate merges it' "$url"
+  printf '%s\n' techcoop-vn/TC-API > "$case_dir/home/config/worker-merge-repos"
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/result" 2>&1 || fail "worker merge failed: $(cat "$case_dir/result")"
+  assert_logged_gh_merge "$case_dir" 9 "$worker_repo" --squash
+  assert_grep "pr_head=$head" "$case_dir/state/task-x1.meta" "worker merge did not record the verified commit"
+  pass "worker merge binds the task, green checks, all thread and review pages, and a current approval to a squash merge"
+)
+
+test_worker_merge_gate
