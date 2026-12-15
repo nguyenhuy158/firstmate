@@ -1,0 +1,5 @@
+[agents]
+enabled = false
+
+[features]
+multi_agent_v2 = false
