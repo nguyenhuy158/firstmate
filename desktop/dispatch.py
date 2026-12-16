@@ -1,0 +1,174 @@
+from contextlib import closing
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import hosts
+import tasks
+
+ENV_PREFIX = "FM_"
+HOME = "FM_HOME"
+EXPECTED_HOST = "FM_SEND_EXPECTED_REMOTE_HOST"
+EXPECTED_GENERATION = "FM_SEND_EXPECTED_SPAWN_GEN"
+HOST = "remote_host"
+ROOT = "remote_root"
+ENDPOINT = "endpoint_task_id"
+GENERATION = "spawn_gen"
+BIN = "bin"
+SEND = "fm-send.sh"
+DELIVERY = "--fire-and-forget"
+ID = re.compile(r"[a-f0-9]{16}")
+ADDRESS = re.compile(
+    r"\(host:\s*([A-Za-z0-9._-]+);\s*root:\s*([^;]+);\s*home:\s*([^;]+);"
+)
+MAX_BYTES = 16 * 1024
+PROBE_TIMEOUT = 16
+SEND_TIMEOUT = 75
+NUL = "\x00"
+PREFIX = "New task from Firstmate Desktop. Follow your normal task workflow and record progress in your status file.\n"
+BLOCKED, UNCERTAIN, SENT = "blocked", "uncertain", "sent"
+QUEUED = "Đã ghi vào hộp thư của worker. Chưa xác nhận bắt đầu chạy."
+UNKNOWN = (
+    "Chưa xác nhận được việc gửi. Thử lại cùng máy và nội dung để dùng lại mã gửi."
+)
+INVALID = "Kiểm tra thư mục Firstmate, mã gửi và nội dung công việc."
+NO_ROUTE = "Không xác nhận được đường dẫn đến worker đã đăng ký."
+DB = "desktop-dispatch.sqlite3"
+CREATE = "CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, delivery TEXT, digest TEXT, route TEXT, state TEXT)"
+BEGIN = "BEGIN IMMEDIATE"
+LOOKUP = """SELECT delivery,digest,route,state FROM receipts
+WHERE id=? OR (digest=? AND state=?) ORDER BY id=? DESC LIMIT 1"""
+RESERVE = "INSERT OR IGNORE INTO receipts VALUES (?,?,?,?,?)"
+CONFIRM = "UPDATE receipts SET state=? WHERE delivery=?"
+
+
+def result(state, message):
+    return dict(state=state, message=message)
+
+
+def route(home, machine):
+    if machine not in hosts.discover(home):
+        return None
+    entries = [
+        ADDRESS.search(line)
+        for line in (home / hosts.REGISTRY)
+        .read_text(encoding=hosts.ENCODING)
+        .splitlines()
+        if line.startswith(f"- {machine} - ")
+    ]
+    if len(entries) != 1 or not entries[0]:
+        return None
+    host, root, remote_home = entries[0].groups()
+    meta = tasks.meta_for(home, machine)
+    expected = {
+        tasks.KIND: tasks.MATE,
+        HOST: host,
+        ROOT: root,
+        tasks.HOME: remote_home,
+        ENDPOINT: machine,
+    }
+    if any(meta.get(key) != value for key, value in expected.items()):
+        return None
+    return host, root, remote_home, meta.get(GENERATION, "")
+
+
+def fingerprint(*parts):
+    return sha256(NUL.join(parts).encode()).hexdigest()
+
+
+def deliver(db, home, machine, request_id, body, address, env):
+    digest = fingerprint(machine, body)
+    destination = fingerprint(*address[:3])
+    with db:
+        db.execute(CREATE)
+        db.execute(BEGIN)
+        row = db.execute(LOOKUP, (request_id, digest, UNCERTAIN, request_id)).fetchone()
+        delivery = request_id
+        if row:
+            delivery, saved, previous, state = row
+            if saved != digest or previous != destination or not ID.fullmatch(delivery):
+                return result(
+                    BLOCKED, "Mã gửi đã dùng cho công việc hoặc địa chỉ khác."
+                )
+            if state == SENT:
+                return result(SENT, QUEUED)
+        db.execute(RESERVE, (request_id, delivery, digest, destination, UNCERTAIN))
+    try:
+        subprocess.run(
+            [home / BIN / SEND, machine, DELIVERY, delivery, PREFIX + body],
+            cwd=home,
+            env=env,
+            timeout=SEND_TIMEOUT,
+            check=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        with db:
+            db.execute(CONFIRM, (SENT, delivery))
+    except (OSError, subprocess.SubprocessError, sqlite3.Error):
+        return result(UNCERTAIN, UNKNOWN)
+    return result(SENT, QUEUED)
+
+
+def dispatch(machine, request_id, raw):
+    home = Path(os.environ.get(HOME, ""))
+    if not home.is_absolute() or not ID.fullmatch(request_id) or len(raw) > MAX_BYTES:
+        return result(BLOCKED, INVALID)
+    body = raw.decode(hosts.ENCODING).strip()
+    if not body or NUL in body:
+        return result(BLOCKED, INVALID)
+    home = home.resolve()
+    db_path = home / tasks.STATE_DIR / DB
+    address = route(home, machine)
+    if not address or db_path.resolve() != db_path:
+        return result(BLOCKED, NO_ROUTE)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(ENV_PREFIX)
+    }
+    env[HOME] = str(home)
+
+    def probe(*args):
+        return subprocess.run(
+            args,
+            cwd=home,
+            env=env,
+            timeout=PROBE_TIMEOUT,
+            check=True,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    live = hosts.inspect_host(machine, probe, home / BIN)
+    if not live[hosts.ONLINE]:
+        return result(BLOCKED, live[hosts.ERROR])
+    if not live[hosts.VERDICT][hosts.ADMIT]:
+        return result(BLOCKED, "Worker chưa đủ tài nguyên để nhận thêm việc.")
+    if route(home, machine) != address:
+        return result(BLOCKED, NO_ROUTE)
+    env[EXPECTED_HOST], env[EXPECTED_GENERATION] = address[0], address[-1]
+    with closing(sqlite3.connect(db_path)) as db:
+        return deliver(db, home, machine, request_id, body, address, env)
+
+
+def main(args, stream):
+    try:
+        machine, request_id = args
+        return dispatch(machine, request_id, stream.read(MAX_BYTES + 1))
+    except Exception:
+        return result(BLOCKED, INVALID)
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(sys.argv[1:], sys.stdin.buffer)))

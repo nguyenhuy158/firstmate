@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const STARTUP: Duration = Duration::from_secs(12);
+pub const STARTUP: Duration = Duration::from_secs(12);
 const INTERVAL: Duration = Duration::from_secs(8 * 3600);
 const UPDATER: &str = "updater.py";
 const CHECK: &str = "check";
@@ -50,7 +50,7 @@ impl Default for Updates {
 }
 
 impl Updates {
-    fn begin(&mut self, ui: &Ui<'_>, install: bool) {
+    fn begin(&mut self, waker: cpui::Waker, install: bool) {
         if self.pending.is_some() {
             return;
         }
@@ -66,7 +66,7 @@ impl Updates {
         self.installing = install;
         let (send, receive) = mpsc::channel();
         self.pending = Some(receive);
-        let waker = ui.waker();
+
         thread::spawn(move || {
             let result = command
                 .output()
@@ -79,23 +79,24 @@ impl Updates {
         });
     }
 
-    pub fn tick(&mut self, ui: &mut Ui<'_>) {
+    pub fn tick(&mut self, waker: cpui::Waker) -> bool {
         if let Some(rx) = &self.pending {
             let result = match rx.try_recv() {
                 Ok(release) => release,
-                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => Release::failed(),
             };
             if self.installing && result.staged && result.error.is_empty() {
-                ui.quit();
+                return true;
             }
             self.pending = None;
             self.release = Some(result);
             self.installing = false;
             self.next = Instant::now() + INTERVAL;
         } else if Instant::now() >= self.next {
-            self.begin(ui, false);
+            self.begin(waker, false);
         }
+        false
     }
 
     pub fn available(&self) -> Option<&str> {
@@ -112,7 +113,7 @@ impl Updates {
                 ui.badge(format!("Đang dùng v{VERSION}"));
                 ui.spacer();
                 if ui.button("Kiểm tra ngay").outline().disabled(self.pending.is_some()).clicked() {
-                    self.begin(ui,false);
+                    self.begin(ui.waker(),false);
                 }
             });
             ui.text("Tự kiểm tra GitHub Releases khi mở ứng dụng và mỗi 8 giờ. Chỉ cài bản ổn định khi bạn xác nhận.").muted();
@@ -138,20 +139,10 @@ impl Updates {
                 if !r.notes.is_empty() {ui.text(&r.notes).w_fill().selectable();}
                 ui.separator();
                 ui.text("Firstmate sẽ kiểm tra SHA-256 và gói ứng dụng, sau đó tự mở lại. Cấu hình và các phiên được giữ nguyên.").muted();
-                if ui.button("Nâng cấp và mở lại").primary().clicked() {self.begin(ui,true);}
+                if ui.button("Nâng cấp và mở lại").primary().clicked() {self.begin(ui.waker(),true);}
             } else {
                 ui.badge("Bạn đang dùng bản mới nhất").success();
             }
         });
-    }
-}
-
-#[cfg(test)]
-pub fn fixture() -> Release {
-    Release {
-        version: "1.0.1".into(),
-        available: true,
-        notes: "Cải thiện kết nối lại khi máy từ xa hoạt động trở lại.".into(),
-        ..Default::default()
     }
 }
