@@ -415,6 +415,45 @@ cmd_send_body() {
   esac
 }
 
+cmd_receipt() {
+  local id=$1 delivery=$2 inbox handled marker directory record line state
+  local receipt_id_pattern='^[a-f0-9]{16}$'
+  local separator=--
+  local unknown=unknown queued=mailbox acknowledged=acknowledged
+  validate_id "$id"
+  validate_home "$id"
+  [[ $delivery =~ $receipt_id_pattern ]] || die "invalid delivery id"
+  inbox=$(fm_task_inbox_dir "$CONTROL_STATE" "$id")
+  handled=$(fm_task_inbox_handled_dir "$CONTROL_STATE" "$id")
+  marker="${FM_FROMFIRST_MARK}delivery=$delivery "
+  state=$unknown
+  for directory in "$TARGET_HOME/state" "$CONTROL_STATE" "$inbox" "$handled"; do
+    [ ! -L "$directory" ] || die "unsafe receipt directory"
+  done
+  for directory in "$inbox" "$handled"; do
+    [ -d "$directory" ] || continue
+    [ -r "$directory" ] && [ -x "$directory" ] || die "receipt directory is unreadable"
+    for record in "$directory"/*.msg; do
+      [ -f "$record" ] && [ ! -L "$record" ] || continue
+      fm_task_inbox_seq_of "${record##*/}" >/dev/null || continue
+      fm_task_inbox_is_fire_and_forget "$record" || continue
+      line=
+      {
+        while IFS= read -r line && [ "$line" != "$separator" ]; do :; done
+        [ "$line" = "$separator" ] && IFS= read -r line
+      } 2>/dev/null < "$record" || continue
+      [[ $line == "$marker"* ]] || continue
+      if [ "$directory" = "$handled" ]; then
+        state=$acknowledged
+      else
+        state=$queued
+      fi
+      break
+    done
+  done
+  printf '%s\n' "$state"
+}
+
 cmd_send() {
   local id=$1 message=$2 delivery_mode=${3:-}
   [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
@@ -566,6 +605,7 @@ case "${1:-}" in
   send-stdin) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_send_stdin "$@" ;;
   key) shift; [ "$#" -eq 2 ] || usage; cmd_key "$@" ;;
   capture) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_capture "$@" ;;
+  receipt) shift; [ "$#" -eq 2 ] || usage; cmd_receipt "$@" ;;
   observe) shift; [ "$#" -eq 1 ] || usage; cmd_observe "$@" ;;
   sync) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_sync "$@" ;;
   update) shift; [ "$#" -eq 1 ] || usage; cmd_update "$@" ;;

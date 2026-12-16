@@ -420,7 +420,7 @@ test_remote_single_attempt_stops_after_transport_loss() {
 }
 
 test_remote_fire_and_forget_never_arms_reply_recovery() {
-  local dir fb ssh_log home rhome rc count delivery action
+  local dir fb ssh_log home rhome rc count delivery action receipt record
   dir="$TMP_ROOT/remote-fire-and-forget"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
   rhome=$(setup_remote_secondmate_home remote-fire-and-forget)
@@ -449,6 +449,18 @@ test_remote_fire_and_forget_never_arms_reply_recovery() {
   [ "$count" = 1 ] || fail "the same fire-and-forget delivery id created a duplicate remote record"
   grep -F "delivery=$delivery" "$(remote_inbox_records "$rhome" | head -1)" >/dev/null \
     || fail "the remote record omitted its fire-and-forget delivery identity"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" \
+    "$ROOT/bin/fm-on.sh" rsm fm-remote-secondmate-control.sh receipt rsm "$delivery")
+  [ "$receipt" = mailbox ] || fail "receipt did not identify the exact pending delivery"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" \
+    "$ROOT/bin/fm-on.sh" rsm fm-remote-secondmate-control.sh receipt rsm ffffffffffffffff)
+  [ "$receipt" = unknown ] || fail "receipt returned a different delivery as pending"
+  record=$(remote_inbox_records "$rhome" | head -1)
+  mkdir -p "${record%/*}/handled"
+  mv "$record" "${record%/*}/handled/"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" \
+    "$ROOT/bin/fm-on.sh" rsm fm-remote-secondmate-control.sh receipt rsm "$delivery")
+  [ "$receipt" = acknowledged ] || fail "receipt did not identify the acknowledged delivery"
   pass "fm-send remote: fire-and-forget delivery is idempotent without reply recovery"
 }
 
