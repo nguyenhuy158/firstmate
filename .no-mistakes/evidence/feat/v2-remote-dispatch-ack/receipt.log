@@ -1,0 +1,29 @@
+{"receipts": [{"id": "0123456789abcdef", "machine": "vm-mini", "state": "uncertain"}], "error": ""}
+
+longer ID and quoted exact marker {"state": "unknown"} 0.19s SSH: 1 unchanged: True
+  mini $WORKTREE $WORKTREE/.acklab/remote fm-remote-secondmate-receipt.sh vm-mini 0123456789abcdef
+pending {"state": "mailbox"} 0.22s SSH: 1 unchanged: True
+  mini $WORKTREE $WORKTREE/.acklab/remote fm-remote-secondmate-receipt.sh vm-mini 0123456789abcdef
+handled {"state": "acknowledged"} 0.23s SSH: 1 unchanged: True
+  mini $WORKTREE $WORKTREE/.acklab/remote fm-remote-secondmate-receipt.sh vm-mini 0123456789abcdef
+unreadable handled {"state": "unavailable"} 0.22s SSH: 1 unchanged: True
+  mini $WORKTREE $WORKTREE/.acklab/remote fm-remote-secondmate-receipt.sh vm-mini 0123456789abcdef
+unsaved ID {"state": "unavailable"} 0.11s SSH: 0 unchanged: True
+missing registry {"state": "unavailable"} 0.12s SSH: 0 unchanged: True
+changed host {"state": "unavailable"} 0.13s SSH: 0 unchanged: True
+transport pin host 1 error: remote route changed for 'vm-mini' SSH unchanged: True
+changed root {"state": "unavailable"} 0.08s SSH: 0 unchanged: True
+transport pin root 1 error: remote route changed for 'vm-mini' SSH unchanged: True
+changed home {"state": "unavailable"} 0.10s SSH: 0 unchanged: True
+transport pin home 1 error: remote route changed for 'vm-mini' SSH unchanged: True
+changed gen {"state": "unavailable"} 0.08s SSH: 0 unchanged: True
+retired home {"state": "unavailable"} 0.17s SSH: 1 unchanged: True
+  mini $WORKTREE $WORKTREE/.acklab/remote fm-remote-secondmate-receipt.sh vm-mini 0123456789abcdef
+missing state {"state": "unknown"} 0.16s SSH: 1 unchanged: True
+  mini $WORKTREE $WORKTREE/.acklab/remote fm-remote-secondmate-receipt.sh vm-mini 0123456789abcdef
+bad {"state": "unavailable"} 0.12s SSH: 1 unchanged: True
+  mini $WORKTREE $WORKTREE/.acklab/remote fm-remote-secondmate-receipt.sh vm-mini 0123456789abcdef
+hang {"state": "unavailable"} 16.12s SSH: 1 unchanged: True
+  mini $WORKTREE $WORKTREE/.acklab/remote fm-remote-secondmate-receipt.sh vm-mini 0123456789abcdef
+{"receipts": [{"id": "0123456789abcdef", "machine": "vm-mini", "state": "uncertain"}], "error": ""}
+
