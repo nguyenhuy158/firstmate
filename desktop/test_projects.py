@@ -144,3 +144,11 @@ class ProjectTests(TestCase):
             self.save()
         self.registry.write_text("- older - Demo (added 2020-01-01)\n")
         self.assertEqual(p.catalog(self.home)["rows"][0]["mode"], p.GATED)
+
+    def test_blank_options_default_to_gated(self):
+        self.registry.parent.mkdir()
+        self.registry.write_text("- x [ ] - d (added 2026-01-01)\n")
+        data = p.catalog(self.home)
+        self.assertEqual(data["rows"][0]["mode"], p.GATED)
+        self.assertEqual(data["rows"][0]["flags"], "")
+        self.assertEqual(data["skipped"], 0)

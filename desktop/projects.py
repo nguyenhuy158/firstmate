@@ -51,8 +51,8 @@ UPDATE = "update"
 LOCAL_REPO = "local"
 IMPORT = "existing"
 REMOTE = "github"
-STALE = "Dữ liệu đã thay đổi. Bấm Đọc lại trước khi thử tiếp."
-DUPLICATE = "Tên dự án hoặc thư mục đã tồn tại."
+STALE = "Dữ liệu đã thay đổi. Bấm Hủy rồi mở lại trước khi thử tiếp."
+DUPLICATE = "Tên dự án hoặc thư mục đã tồn tại. Bấm Hủy rồi mở lại để xem danh sách mới."
 INVALID = "Tên chỉ gồm chữ Latin, số, dấu chấm, gạch ngang hoặc gạch dưới."
 MISSING = "Không có checkout Git hợp lệ tại thư mục dự án."
 BROKEN = "Không thể đọc an toàn danh sách dự án. Kiểm tra đường dẫn và quyền."
@@ -65,7 +65,7 @@ NO_OWNER = (
     "Dự án đã được giao cho máy khác. Kiểm tra phạm vi quản lý trước khi đăng ký."
 )
 SPECIAL = "Repo có dấu hiệu dùng Gerrit. Cần xác nhận forge trong Firstmate trước khi đăng ký."
-RETRY = "Đã tạo thư mục nhưng chưa xác minh được đăng ký. Đọc lại trước khi thử tiếp."
+RETRY = "Đã tạo thư mục nhưng chưa xác minh được đăng ký. Bấm Hủy rồi mở lại trước khi thử tiếp."
 
 
 class Problem(Exception):
@@ -130,7 +130,7 @@ def records(raw):
         match = LINE.fullmatch(line)
         if match:
             name, options, desc, added = match.groups()
-            mode, *flags = (options or GATED).split()
+            mode, *flags = options.split() if options and options.strip() else [GATED]
             yield (
                 n,
                 dict(
