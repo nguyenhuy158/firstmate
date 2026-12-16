@@ -306,7 +306,7 @@ class DispatchTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command, [self.home / "bin/fm-on.sh", "--expect-route",
                                    "mini", "/repo", "/mate", MACHINE,
-                                   "fm-remote-secondmate-control.sh", "receipt", MACHINE, FIRST])
+                                   "fm-remote-secondmate-receipt.sh", MACHINE, FIRST])
         self.assertEqual((self.meta.parent / dispatch.DB).read_bytes(), before)
 
     def test_remote_receipt_rejects_changed_route_and_untrusted_output(self):

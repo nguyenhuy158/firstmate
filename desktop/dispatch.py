@@ -66,7 +66,7 @@ QUEUE_TABLE = "held_jobs"
 RECEIPTS = "--receipts"
 CHECK_RECEIPT = "--check-receipt"
 EXPECT_ROUTE = "--expect-route"
-REMOTE_RECEIPT = "receipt"
+REMOTE_RECEIPT = "fm-remote-secondmate-receipt.sh"
 MAILBOX, ACKNOWLEDGED, NOT_FOUND, UNAVAILABLE = (
     "mailbox", "acknowledged", "unknown", "unavailable"
 )
@@ -350,7 +350,7 @@ def check_receipt(delivery):
         response = subprocess.run(
             [
                 home / BIN / hosts.REMOTE, EXPECT_ROUTE, *address[:3],
-                machine, hosts.CONTROL, REMOTE_RECEIPT, machine, delivery,
+                machine, REMOTE_RECEIPT, machine, delivery,
             ],
             cwd=home,
             env=home_environment(home),
