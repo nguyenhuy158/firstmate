@@ -19,6 +19,8 @@ ENV_PREFIX = "FM_"
 HOME = "FM_HOME"
 EXPECTED_HOST = "FM_SEND_EXPECTED_REMOTE_HOST"
 EXPECTED_GENERATION = "FM_SEND_EXPECTED_SPAWN_GEN"
+SINGLE_ATTEMPT = "FM_SEND_SINGLE_ATTEMPT"
+ENABLED = "1"
 HOST = "remote_host"
 ROOT = "remote_root"
 ENDPOINT = "endpoint_task_id"
@@ -60,16 +62,14 @@ AND (dispatch_history.delivery IS NULL OR (dispatch_history.content=? AND (
     receipts.route<>? OR dispatch_history.machine<>?
     OR dispatch_history.generation='' OR dispatch_history.generation<>?
 ))) LIMIT 1"""
-LIST_HISTORY = """SELECT receipts.id, COALESCE(dispatch_history.machine,''), receipts.state, dispatch_history.created
-FROM receipts LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.id
+HISTORY_SELECTION = """
 WHERE receipts.id=receipts.delivery
 AND (receipts.state=:pending OR receipts.id IN (
     SELECT id FROM receipts WHERE id=delivery AND state<>:pending ORDER BY rowid DESC LIMIT :limit
 )) ORDER BY receipts.rowid DESC"""
-LEGACY_HISTORY = """SELECT id, '', state, NULL FROM receipts
-WHERE id=delivery AND (state=:pending OR id IN (
-    SELECT id FROM receipts WHERE id=delivery AND state<>:pending ORDER BY rowid DESC LIMIT :limit
-)) ORDER BY rowid DESC"""
+LIST_HISTORY = """SELECT receipts.id, COALESCE(dispatch_history.machine,''), receipts.state, dispatch_history.created
+FROM receipts LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.id""" + HISTORY_SELECTION
+LEGACY_HISTORY = "SELECT id, '', state, NULL FROM receipts" + HISTORY_SELECTION
 
 
 def result(state, message):
@@ -191,6 +191,7 @@ def dispatch(machine, request_id, raw):
     if route(home, machine) != address:
         return result(BLOCKED, NO_ROUTE)
     env[EXPECTED_HOST], env[EXPECTED_GENERATION] = address[0], address[-1]
+    env[SINGLE_ATTEMPT] = ENABLED
     with closing(sqlite3.connect(db_path)) as db:
         return deliver(db, home, machine, request_id, body, address, env)
 

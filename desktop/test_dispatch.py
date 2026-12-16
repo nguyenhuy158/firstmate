@@ -80,6 +80,7 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(options["env"]["FM_HOME"], str(self.home))
             self.assertEqual(options["env"]["FM_SEND_EXPECTED_REMOTE_HOST"], "mini")
             self.assertEqual(options["env"]["FM_SEND_EXPECTED_SPAWN_GEN"], "original")
+            self.assertEqual(options["env"]["FM_SEND_SINGLE_ATTEMPT"], "1")
             self.assertNotIn("FM_STATE_OVERRIDE", options["env"])
             self.assertEqual(options["stderr"], subprocess.DEVNULL)
         self.assertNotIn(b"private", (self.meta.parent / dispatch.DB).read_bytes())
@@ -95,8 +96,10 @@ class DispatchTests(unittest.TestCase):
         self.assertFalse(self.sends)
 
     def test_capacity_checked_again_and_nonzero_is_uncertain(self):
-        self.outcome = subprocess.CalledProcessError(255, "private", stderr="private")
+        self.outcome = subprocess.CalledProcessError(3, "private", stderr="private")
         self.assertEqual(self.send(), "uncertain")
+        self.assertEqual(self.sends[0][1]["env"]["FM_SEND_SINGLE_ATTEMPT"], "1")
+        self.assertEqual(dispatch.receipts()["receipts"][0]["state"], "uncertain")
         self.capacity = json.dumps({"home": MACHINE, "verdict": {"admit": False}})
         self.assertEqual(self.send(), "blocked")
         self.capacity = json.dumps({"home": "other", "verdict": {"admit": True}})
@@ -205,3 +208,4 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(restored[-1]["state"], dispatch.UNCERTAIN)
         self.assertEqual(self.send(SECOND), "blocked")
         self.assertFalse(self.sends)
+        self.assertEqual(dispatch.receipts()["receipts"], restored)

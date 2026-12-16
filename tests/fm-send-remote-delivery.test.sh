@@ -405,6 +405,20 @@ test_remote_retry_failure_preserves_ambiguous_expectation() {
   pass "fm-send remote: a failed retry cannot erase an earlier ambiguous delivery"
 }
 
+test_remote_single_attempt_stops_after_transport_loss() {
+  local dir fb ssh_log home rhome rc=0
+  dir="$TMP_ROOT/remote-single-attempt"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"
+  rhome=$(setup_remote_secondmate_home remote-single-attempt)
+  home=$(setup_remote_parent_home remote-single-attempt "$rhome")
+  send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_RC=255 FM_SEND_SINGLE_ATTEMPT=1 \
+    "$SEND" rsm --fire-and-forget 0123456789abcdef "single attempt" \
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  expect_code 3 "$rc" "transport loss must leave desktop delivery unconfirmed"
+  [ "$(cat "$ssh_log.count")" = 1 ] || fail "desktop delivery retried after SSH loss"
+  pass "fm-send remote: single attempt leaves transport loss unconfirmed"
+}
+
 test_remote_fire_and_forget_never_arms_reply_recovery() {
   local dir fb ssh_log home rhome rc count delivery action
   dir="$TMP_ROOT/remote-fire-and-forget"; mkdir -p "$dir"
@@ -418,6 +432,7 @@ test_remote_fire_and_forget_never_arms_reply_recovery() {
     "$SEND" rsm --fire-and-forget "$delivery" "reconcile your own books" \
     >"$dir/out" 2>"$dir/err" || rc=$?
   expect_code 3 "$rc" "an ambiguous fire-and-forget delivery must report unconfirmed"
+  [ "$(cat "$ssh_log.count")" = 2 ] || fail "default fire-and-forget must retry once"
   [ "$(find "$home/state/pending-replies" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')" = 0 ] \
     || fail "fire-and-forget delivery created a pending-reply expectation"
   count=$(find "$rhome/state/parent-route/rsm.inbox" -name '*.msg' | wc -l | tr -d ' ')
@@ -824,6 +839,7 @@ test_remote_large_steer_uses_stdin
 test_remote_steer_lands_in_remote_inbox
 test_remote_rerun_is_idempotent
 test_remote_retry_failure_preserves_ambiguous_expectation
+test_remote_single_attempt_stops_after_transport_loss
 test_remote_fire_and_forget_never_arms_reply_recovery
 test_remote_send_revalidates_after_retirement_lock
 test_remote_send_revalidates_parent_route_after_retirement_lock
