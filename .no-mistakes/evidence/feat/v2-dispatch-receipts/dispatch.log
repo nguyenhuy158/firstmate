@@ -1,0 +1,138 @@
+Local desktop CLI, new process per invocation. Process relay supplies synthetic alive and link loss. Actual capacity, transport and remote inbox scripts. No running agent.
+registered alpha local-a generation absent
+dispatch.py --receipts {"receipts": [], "error": ""}
+Read only, unchanged DB, wire trace and inbox. DB SHA256 absent
+Home with base fm-send.sh from ae9e1af
+dispatch.py alpha 0000000000000001 {"state": "blocked", "message": "Không xác nhận được chế độ gửi một lần. Kiểm tra phiên bản fm-send.sh."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+inbox records 0
+SQLite id, delivery, state []
+Home with target fm-send.sh
+dispatch.py alpha 0000000000000002 {"state": "sent", "message": "Đã ghi vào hộp thư của worker. Chưa xác nhận bắt đầu chạy."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+local-a fm-remote-secondmate-control.sh send-stdin alpha fire-and-forget
+notice: doorbell did not reach aaaa:bbbb; the steer is durably recorded at .receipt-lab/worker/state/parent-route/alpha.inbox/001.msg
+exit 0
+schema=fm-task-inbox.v1
+at=2026-12-16T14:14:49Z
+body-terminator=1
+delivery=fire-and-forget
+--
+[fm-from-firstmate]⁣delivery=0000000000000002 New task from Firstmate Desktop. Follow your normal task workflow and record progress in your status file.
+synthetic build
+
+inbox records 1
+dispatch.py alpha 0000000000000002 {"state": "sent", "message": "Đã ghi vào hộp thư của worker. Chưa xác nhận bắt đầu chạy."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+inbox records 1
+dispatch.py alpha 0000000000000003 {"state": "uncertain", "message": "Chưa xác nhận được việc gửi. Kiểm tra biên nhận trước khi thử lại."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+local-a fm-remote-secondmate-control.sh send-stdin alpha fire-and-forget
+transport exit 255
+inbox records 1
+dispatch.py --receipts {"receipts": [{"id": "0000000000000003", "machine": "alpha", "state": "uncertain"}, {"id": "0000000000000002", "machine": "alpha", "state": "sent"}], "error": ""}
+Read only, unchanged DB, wire trace and inbox. DB SHA256 717e7407c21f3ad779281f6c38a602b8c453b27442c6bc2205a6fd09ce281774
+dispatch.py --receipts {"receipts": [{"id": "0000000000000003", "machine": "alpha", "state": "uncertain"}, {"id": "0000000000000002", "machine": "alpha", "state": "sent"}], "error": ""}
+Read only, unchanged DB, wire trace and inbox. DB SHA256 717e7407c21f3ad779281f6c38a602b8c453b27442c6bc2205a6fd09ce281774
+dispatch.py alpha 0000000000000003 {"state": "blocked", "message": "Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận 0000000000000003 trước khi gửi."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+inbox records 1
+registered alpha local-a generation new
+dispatch.py alpha 0000000000000004 {"state": "blocked", "message": "Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận 0000000000000003 trước khi gửi."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+inbox records 1
+registered beta local-a generation absent
+dispatch.py beta 0000000000000005 {"state": "blocked", "message": "Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận 0000000000000003 trước khi gửi."}
+local-a fm-remote-secondmate-control.sh state beta
+local-a fm-capacity.sh --json
+exit 0
+inbox records 1
+SQLite id, delivery, state [('0000000000000002', '0000000000000002', 'sent'), ('0000000000000003', '0000000000000003', 'uncertain')]
+registered alpha local-a generation first
+dispatch.py alpha 0000000000000006 {"state": "uncertain", "message": "Chưa xác nhận được việc gửi. Kiểm tra biên nhận trước khi thử lại."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+local-a fm-remote-secondmate-control.sh send-stdin alpha fire-and-forget
+transport exit 255
+inbox records 1
+registered alpha local-a generation next
+dispatch.py alpha 0000000000000007 {"state": "blocked", "message": "Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận 0000000000000006 trước khi gửi."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+inbox records 1
+registered alpha local-b generation first
+dispatch.py alpha 0000000000000008 {"state": "blocked", "message": "Mã gửi đã dùng cho công việc hoặc địa chỉ khác."}
+local-b fm-remote-secondmate-control.sh state alpha
+local-b fm-capacity.sh --json
+exit 0
+inbox records 1
+registered alpha local-a generation first
+dispatch.py alpha 0000000000000009 {"state": "blocked", "message": "Không xác nhận được chế độ gửi một lần. Kiểm tra phiên bản fm-send.sh."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+inbox records 1
+SQLite id, delivery, state [('0000000000000002', '0000000000000002', 'sent'), ('0000000000000003', '0000000000000003', 'uncertain'), ('0000000000000006', '0000000000000006', 'uncertain')]
+dispatch.py alpha 000000000000000a {"state": "sent", "message": "Đã ghi vào hộp thư của worker. Chưa xác nhận bắt đầu chạy."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+local-a fm-remote-secondmate-control.sh send-stdin alpha fire-and-forget
+notice: doorbell did not reach aaaa:bbbb; the steer is durably recorded at .receipt-lab/worker/state/parent-route/alpha.inbox/002.msg
+exit 0
+schema=fm-task-inbox.v1
+at=2026-12-16T14:14:56Z
+body-terminator=1
+delivery=fire-and-forget
+--
+[fm-from-firstmate]⁣delivery=0000000000000006 New task from Firstmate Desktop. Follow your normal task workflow and record progress in your status file.
+test continuity
+
+inbox records 2
+dispatch.py --receipts {"receipts": [{"id": "0000000000000006", "machine": "alpha", "state": "sent"}, {"id": "0000000000000003", "machine": "alpha", "state": "uncertain"}, {"id": "0000000000000002", "machine": "alpha", "state": "sent"}], "error": ""}
+Read only, unchanged DB, wire trace and inbox. DB SHA256 ed3a835a1856564264856fa121248671ddecfe1f2359c366ccb54e35dd92113c
+SQLite id, delivery, state [('0000000000000002', '0000000000000002', 'sent'), ('0000000000000003', '0000000000000003', 'uncertain'), ('0000000000000006', '0000000000000006', 'sent'), ('000000000000000a', '0000000000000006', 'sent')]
+Adding synthetic confirmed history to exercise ordering and pending inclusion
+dispatch.py --receipts {"receipts": [{"id": "0000000000000081", "machine": "alpha", "state": "sent"}, {"id": "0000000000000080", "machine": "alpha", "state": "sent"}, {"id": "000000000000007f", "machine": "alpha", "state": "sent"}, {"id": "000000000000007e", "machine": "alpha", "state": "sent"}, {"id": "000000000000007d", "machine": "alpha", "state": "sent"}, {"id": "000000000000007c", "machine": "alpha", "state": "sent"}, {"id": "000000000000007b", "machine": "alpha", "state": "sent"}, {"id": "000000000000007a", "machine": "alpha", "state": "sent"}, {"id": "0000000000000079", "machine": "alpha", "state": "sent"}, {"id": "0000000000000078", "machine": "alpha", "state": "sent"}, {"id": "0000000000000077", "machine": "alpha", "state": "sent"}, {"id": "0000000000000076", "machine": "alpha", "state": "sent"}, {"id": "0000000000000075", "machine": "alpha", "state": "sent"}, {"id": "0000000000000074", "machine": "alpha", "state": "sent"}, {"id": "0000000000000073", "machine": "alpha", "state": "sent"}, {"id": "0000000000000072", "machine": "alpha", "state": "sent"}, {"id": "0000000000000071", "machine": "alpha", "state": "sent"}, {"id": "0000000000000070", "machine": "alpha", "state": "sent"}, {"id": "000000000000006f", "machine": "alpha", "state": "sent"}, {"id": "000000000000006e", "machine": "alpha", "state": "sent"}, {"id": "000000000000006d", "machine": "alpha", "state": "sent"}, {"id": "000000000000006c", "machine": "alpha", "state": "sent"}, {"id": "000000000000006b", "machine": "alpha", "state": "sent"}, {"id": "000000000000006a", "machine": "alpha", "state": "sent"}, {"id": "0000000000000069", "machine": "alpha", "state": "sent"}, {"id": "0000000000000003", "machine": "alpha", "state": "uncertain"}], "error": ""}
+Read only, unchanged DB, wire trace and inbox. DB SHA256 7df4bdc69c5ab4bd6d866048e5899a8a6da56041374bcaf4b4c6c815c68c2448
+Generate legacy receipt with ae9e1af desktop and transport
+{'state': 'uncertain', 'message': 'Chưa xác nhận được việc gửi. Thử lại cùng máy và nội dung để dùng lại mã gửi.'} local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+local-a fm-remote-secondmate-control.sh send-stdin alpha fire-and-forget
+transport exit 255
+local-a fm-remote-secondmate-control.sh send-stdin alpha fire-and-forget
+transport exit 255
+
+dispatch.py --receipts {"receipts": [{"id": "1111111111111111", "machine": "", "state": "uncertain"}], "error": ""}
+Read only, unchanged DB, wire trace and inbox. DB SHA256 2667d1ce74e5f71490d0c5c63bf3527bd8142ea0c600ff9c19c177f263d6d2d3
+registered alpha local-a generation replacement
+dispatch.py alpha 000000000000000b {"state": "blocked", "message": "Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận 1111111111111111 trước khi gửi."}
+local-a fm-remote-secondmate-control.sh state alpha
+local-a fm-capacity.sh --json
+exit 0
+inbox records 2
+registered beta local-a generation absent
+dispatch.py beta 000000000000000c {"state": "blocked", "message": "Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận 1111111111111111 trước khi gửi."}
+local-a fm-remote-secondmate-control.sh state beta
+local-a fm-capacity.sh --json
+exit 0
+inbox records 2
+SQLite id, delivery, state [('1111111111111111', '1111111111111111', 'uncertain')]
+No generation adopted. No history metadata inserted.
+dispatch.py --receipts {"receipts": [{"id": "1111111111111111", "machine": "", "state": "uncertain"}], "error": ""}
+Read only, unchanged DB, wire trace and inbox. DB SHA256 5195a77f0e70e196493a3b649e563dd91fd9f3956a4319f5758d8aa5cf61f278
