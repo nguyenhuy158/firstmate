@@ -39,11 +39,18 @@ class DispatchTests(unittest.TestCase):
             "kind=secondmate\nremote_host=mini\nremote_root=/repo\nhome=/mate\nendpoint_task_id=vm-mini\n"
         )
         self.sends = []
+        self.transport = self.home / "bin/fm-send.sh"
+        self.transport.parent.mkdir()
+        self.transport.symlink_to(Path(__file__).resolve().parents[1] / "bin/fm-send.sh")
+        self.probe = subprocess.run
         self.outcome = None
         self.capacity = CAPACITY
 
     def run_tool(self, args, **kwargs):
         if args[0].name == "fm-send.sh":
+            if args == [self.transport, "--supports-single-attempt"]:
+                self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                return self.probe(args, **kwargs)
             self.sends.append((args, kwargs))
             if self.outcome:
                 raise self.outcome
@@ -55,6 +62,40 @@ class DispatchTests(unittest.TestCase):
             result = dispatch.main([machine, key], BytesIO(body))
         self.assertNotIn("private", str(result))
         return result["state"]
+
+    def test_updated_transport_allows_first_dispatch(self):
+        self.assertEqual(self.send(), "sent")
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(dispatch.receipts()["receipts"], [
+            {"id": FIRST, "machine": MACHINE, "state": "sent"}
+        ])
+
+    def test_unverified_transport_never_sends_or_reserves(self):
+        for failure in (
+            subprocess.CalledProcessError(1, "legacy fm-send"),
+            subprocess.TimeoutExpired("fm-send", 1),
+            Mock(stdout=b"fire-and-forget-single-attempt-v1\nextra\n"),
+        ):
+            with self.subTest(failure=failure):
+                self.probe = Mock(side_effect=[failure])
+                self.assertEqual(self.send(), "blocked")
+                self.probe.assert_called_once()
+                self.assertFalse(self.sends)
+                self.assertEqual(dispatch.receipts(), {"receipts": [], "error": ""})
+
+    def test_failed_retry_probe_preserves_pending_receipt_without_alias(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        self.outcome = None
+        self.probe = Mock(return_value=Mock(stdout=b""))
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(dispatch.receipts()["receipts"], [
+            {"id": FIRST, "machine": MACHINE, "state": "uncertain"}
+        ])
+        self.probe = subprocess.run
+        self.assertEqual(self.send(SECOND, body=b"other"), "sent")
 
     def test_durable_retry_after_reopening(self):
         self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
@@ -116,7 +157,6 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(len(pending["receipts"]), 1)
         row = pending["receipts"][0]
         self.assertEqual((row["id"], row["machine"], row["state"]), (FIRST, MACHINE, "uncertain"))
-        self.assertIsInstance(row["created"], int)
         self.assertNotIn("private", str(pending))
         self.assertEqual(len(self.sends), 1)
         self.outcome = None

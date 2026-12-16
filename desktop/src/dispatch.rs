@@ -1,4 +1,4 @@
-use crate::{CARD_SIZE, GAP, Machine, PRIMARY, SMALL, fleet, python};
+use crate::{CARD_SIZE, GAP, Machine, PRIMARY, SMALL, python};
 use cpui::Ui;
 use serde::Deserialize;
 use std::{
@@ -38,7 +38,6 @@ struct HistoryEntry {
     id: String,
     machine: String,
     state: State,
-    created: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -216,10 +215,6 @@ impl Dispatch {
                     } else {
                         &receipt.machine
                     });
-                    if let Some(created) = receipt.created {
-                        let age = fleet::now().saturating_sub(created);
-                        ui.text(format!("{age} giây trước")).muted();
-                    }
                     match receipt.state {
                         State::Sent => {
                             ui.badge("Đã vào hộp thư").success();
@@ -341,13 +336,11 @@ pub fn fixture() -> Dispatch {
                     id: "0123456789abcdef".into(),
                     machine: "vm-mini".into(),
                     state: State::Sent,
-                    created: Some(fleet::now()),
                 },
                 HistoryEntry {
                     id: "abcdef0123456789".into(),
                     machine: "vm-techcoop".into(),
                     state: State::Uncertain,
-                    created: Some(fleet::now()),
                 },
             ],
             error: String::new(),

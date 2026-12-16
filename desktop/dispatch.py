@@ -4,7 +4,6 @@ import re
 import sqlite3
 import subprocess
 import sys
-import time
 from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
@@ -20,6 +19,9 @@ HOME = "FM_HOME"
 EXPECTED_HOST = "FM_SEND_EXPECTED_REMOTE_HOST"
 EXPECTED_GENERATION = "FM_SEND_EXPECTED_SPAWN_GEN"
 SINGLE_ATTEMPT = "FM_SEND_SINGLE_ATTEMPT"
+SINGLE_ATTEMPT_PROBE = "--supports-single-attempt"
+SINGLE_ATTEMPT_CAPABILITY = b"fire-and-forget-single-attempt-v1\n"
+UNSUPPORTED = "Không xác nhận được chế độ gửi một lần. Kiểm tra phiên bản fm-send.sh."
 ENABLED = "1"
 HOST = "remote_host"
 ROOT = "remote_root"
@@ -47,8 +49,8 @@ RECEIPTS = "--receipts"
 READ_ONLY = "?mode=ro"
 HISTORY_LIMIT = 25
 CREATE_HISTORY = """CREATE TABLE IF NOT EXISTS dispatch_history
-(delivery TEXT PRIMARY KEY, machine TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL, generation TEXT NOT NULL)"""
-SAVE_HISTORY = "INSERT OR IGNORE INTO dispatch_history VALUES (?,?,?,?,?)"
+(delivery TEXT PRIMARY KEY, machine TEXT NOT NULL, content TEXT NOT NULL, generation TEXT NOT NULL)"""
+SAVE_HISTORY = "INSERT OR IGNORE INTO dispatch_history VALUES (?,?,?,?)"
 CREATE = "CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, delivery TEXT, digest TEXT, route TEXT, state TEXT)"
 BEGIN = "BEGIN IMMEDIATE"
 LOOKUP = """SELECT delivery,digest,route,state FROM receipts
@@ -67,9 +69,9 @@ WHERE receipts.id=receipts.delivery
 AND (receipts.state=:pending OR receipts.id IN (
     SELECT id FROM receipts WHERE id=delivery AND state<>:pending ORDER BY rowid DESC LIMIT :limit
 )) ORDER BY receipts.rowid DESC"""
-LIST_HISTORY = """SELECT receipts.id, COALESCE(dispatch_history.machine,''), receipts.state, dispatch_history.created
+LIST_HISTORY = """SELECT receipts.id, COALESCE(dispatch_history.machine,''), receipts.state
 FROM receipts LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.id""" + HISTORY_SELECTION
-LEGACY_HISTORY = "SELECT id, '', state, NULL FROM receipts" + HISTORY_SELECTION
+LEGACY_HISTORY = "SELECT id, '', state FROM receipts" + HISTORY_SELECTION
 
 
 def result(state, message):
@@ -132,11 +134,27 @@ def deliver(db, home, machine, request_id, body, address, env):
                 BLOCKED,
                 f"Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận {pending[0]} trước khi gửi.",
             )
+        transport = home / BIN / SEND
+        try:
+            capability = subprocess.run(
+                [transport, SINGLE_ATTEMPT_PROBE],
+                cwd=home,
+                env=env,
+                timeout=PROBE_TIMEOUT,
+                check=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return result(BLOCKED, UNSUPPORTED)
+        if capability != SINGLE_ATTEMPT_CAPABILITY:
+            return result(BLOCKED, UNSUPPORTED)
         db.execute(RESERVE, (request_id, delivery, digest, destination, UNCERTAIN))
-        db.execute(SAVE_HISTORY, (delivery, machine, content, int(time.time()), address[-1]))
+        db.execute(SAVE_HISTORY, (delivery, machine, content, address[-1]))
     try:
         subprocess.run(
-            [home / BIN / SEND, machine, DELIVERY, delivery, PREFIX + body],
+            [transport, machine, DELIVERY, delivery, PREFIX + body],
             cwd=home,
             env=env,
             timeout=SEND_TIMEOUT,
@@ -217,8 +235,8 @@ def receipts():
         return {"receipts": [], "error": "Không đọc được biên nhận gửi."}
     return {
         "receipts": [
-            {"id": key, "machine": machine, "state": state, "created": created}
-            for key, machine, state, created in records
+            {"id": key, "machine": machine, "state": state}
+            for key, machine, state in records
         ],
         "error": "",
     }

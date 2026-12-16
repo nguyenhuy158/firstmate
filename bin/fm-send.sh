@@ -235,7 +235,14 @@ set -eu
 
 # Print the header comment as usage before any FM_HOME check or target
 # resolution, so the contract this header owns is reachable through --help.
+readonly SINGLE_ATTEMPT_PROBE=--supports-single-attempt
+readonly SINGLE_ATTEMPT_CAPABILITY=fire-and-forget-single-attempt-v1
 case "${1:-}" in
+  "$SINGLE_ATTEMPT_PROBE")
+    [ "$#" -eq 1 ] || exit 1
+    printf '%s\n' "$SINGLE_ATTEMPT_CAPABILITY"
+    exit 0
+    ;;
   --help)
     awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"
     exit 0
