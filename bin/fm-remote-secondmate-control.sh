@@ -70,6 +70,7 @@ export FM_BACKEND_REX_NO_AUTOSTART=1
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+# shellcheck source=bin/fm-remote-secondmate-home-lib.sh
 . "$SCRIPT_DIR/fm-remote-secondmate-home-lib.sh"
 
 # Sourcing fm-wake-lib.sh through the libraries below creates "$FM_HOME/state",

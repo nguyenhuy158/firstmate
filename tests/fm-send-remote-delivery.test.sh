@@ -439,7 +439,11 @@ test_remote_receipt_route_and_missing_home() {
   [ "$(cat "$ssh_log.count")" = 1 ] || fail "matching route did not reach SSH exactly once"
   [ ! -e "$rhome" ] || fail "receipt recreated a retired home"
   mkdir -p "$dir/legacy/bin"
-  printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p "$FM_HOME/state"' 'exit 2' > "$dir/legacy/bin/fm-remote-secondmate-control.sh"
+  cat > "$dir/legacy/bin/fm-remote-secondmate-control.sh" <<'LEGACY_CONTROL'
+#!/usr/bin/env bash
+mkdir -p "$FM_HOME/state"
+exit 2
+LEGACY_CONTROL
   chmod +x "$dir/legacy/bin/fm-remote-secondmate-control.sh"
   send_env "$fb" "$home" "$ssh_log" FM_REMOTE_CODE_ROOT="$dir/legacy" \
     "$ROOT/bin/fm-on.sh" --expect-route remote-mac /remote/root "$rhome" "${query[@]}" &&

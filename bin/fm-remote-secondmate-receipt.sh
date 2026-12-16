@@ -8,8 +8,11 @@ RECEIPT_ID_PATTERN='^[a-f0-9]{16}$'
 RECEIPT_ARGS=2
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
+# shellcheck source=bin/fm-remote-secondmate-home-lib.sh
 . "$SCRIPT_DIR/fm-remote-secondmate-home-lib.sh"
+# shellcheck source=bin/fm-marker-lib.sh
 . "$SCRIPT_DIR/fm-marker-lib.sh"
+# shellcheck source=bin/fm-task-inbox-read-lib.sh
 . "$SCRIPT_DIR/fm-task-inbox-read-lib.sh"
 
 [ "$#" -eq "$RECEIPT_ARGS" ] || die "expected secondmate and delivery ids"
