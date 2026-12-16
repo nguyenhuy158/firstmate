@@ -1,10 +1,10 @@
-from io import BytesIO
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import dispatch
@@ -97,4 +97,47 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.send(), "blocked")
         self.capacity = json.dumps({"home": "other", "verdict": {"admit": True}})
         self.assertEqual(self.send(), "blocked")
+        self.assertEqual(len(self.sends), 1)
+
+    def test_history_reads_receipt_without_sending_or_storing_body(self):
+        self.assertEqual(dispatch.main([dispatch.RECEIPTS], BytesIO()), {"receipts": [], "error": ""})
+        self.assertFalse((self.meta.parent / dispatch.DB).exists())
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        pending = dispatch.main([dispatch.RECEIPTS], BytesIO())
+        self.assertEqual(len(pending["receipts"]), 1)
+        row = pending["receipts"][0]
+        self.assertEqual((row["id"], row["machine"], row["state"]), (FIRST, MACHINE, "uncertain"))
+        self.assertIsInstance(row["created"], int)
+        self.assertNotIn("private", str(pending))
+        self.assertEqual(len(self.sends), 1)
+        self.outcome = None
+        self.assertEqual(self.send(SECOND), "sent")
+        delivered = dispatch.main([dispatch.RECEIPTS], BytesIO())["receipts"]
+        self.assertEqual([(row["id"], row["state"]) for row in delivered], [(FIRST, "sent")])
+
+    def test_unknown_delivery_cannot_be_retried_on_another_route(self):
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        self.outcome = None
+        replacement = "vm-techcoop"
+        registry = self.home / dispatch.hosts.REGISTRY
+        registry.write_text(
+            registry.read_text()
+            + "- vm-techcoop - Build (host: techcoop; root: /repo; home: /mate; scope: build; projects: ; added 2026-12-16)\n"
+        )
+        (self.meta.parent / f"{replacement}.meta").write_text(
+            self.meta.read_text().replace("mini", "techcoop")
+        )
+        self.capacity = CAPACITY.replace(MACHINE, replacement)
+        original_tool = self.run_tool
+
+        def run(args, **kwargs):
+            if args[-1] == replacement:
+                return Mock(stdout="alive")
+            return original_tool(args, **kwargs)
+
+        with patch.object(dispatch.subprocess, "run", side_effect=run):
+            receipt = dispatch.main([replacement, SECOND], BytesIO(TASK))
+        self.assertEqual(receipt["state"], "blocked")
         self.assertEqual(len(self.sends), 1)

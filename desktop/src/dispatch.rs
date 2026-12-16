@@ -1,16 +1,17 @@
-use crate::{CARD_SIZE, GAP, Machine, PRIMARY, SMALL, python};
+use crate::{CARD_SIZE, GAP, Machine, PRIMARY, SMALL, fleet, python};
 use cpui::Ui;
 use serde::Deserialize;
 use std::{
     fs::File,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
 };
 
 const SCRIPT: &str = "dispatch.py";
+const RECEIPTS_ARG: &str = "--receipts";
 const RANDOM: &str = "/dev/urandom";
 const HOME: &str = "FM_HOME";
 const INPUT_ROWS: u32 = 6;
@@ -18,7 +19,7 @@ const MAX_BYTES: usize = 16 * 1024;
 const NOT_CONFIRMED: &str =
     "Chưa xác nhận được lần gửi này. Thử lại với cùng mã để tránh tạo hai yêu cầu.";
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum State {
     Sent,
@@ -30,6 +31,36 @@ enum State {
 struct Receipt {
     state: State,
     message: String,
+}
+
+#[derive(Deserialize)]
+struct HistoryEntry {
+    id: String,
+    machine: String,
+    state: State,
+    created: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+struct History {
+    receipts: Vec<HistoryEntry>,
+    error: String,
+}
+
+fn read_history(home: PathBuf) -> History {
+    let result = python(SCRIPT)
+        .env(HOME, home)
+        .arg(RECEIPTS_ARG)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice(&output.stdout).ok());
+    result.unwrap_or_else(|| History {
+        error: "Không đọc được biên nhận gửi.".into(),
+        ..History::default()
+    })
 }
 
 fn request_id() -> std::io::Result<String> {
@@ -64,6 +95,10 @@ pub struct Dispatch {
     id: Option<String>,
     pending: Option<Receiver<Option<Receipt>>>,
     receipt: Option<Receipt>,
+    history_home: Option<PathBuf>,
+    history_pending: Option<Receiver<History>>,
+    history: History,
+    refresh_history: bool,
 }
 
 impl Dispatch {
@@ -75,6 +110,19 @@ impl Dispatch {
                 .is_some_and(|r| r.state == State::Uncertain)
     }
     pub fn poll(&mut self) {
+        if let Some(history) = &self.history_pending {
+            match history.try_recv() {
+                Ok(updated) => {
+                    self.history = updated;
+                    self.history_pending = None;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.history.error = "Không đọc được biên nhận gửi.".into();
+                    self.history_pending = None;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         let Some(rx) = &self.pending else { return };
         let result = match rx.try_recv() {
             Ok(r) => r,
@@ -93,6 +141,7 @@ impl Dispatch {
         }
         self.pending = None;
         self.receipt = Some(result);
+        self.refresh_history = true;
     }
     fn send(&mut self, ui: &Ui<'_>, home: PathBuf) {
         if self.pending.is_some() {
@@ -118,7 +167,77 @@ impl Dispatch {
             waker.wake();
         });
     }
+    fn load_history(&mut self, ui: &Ui<'_>, home: PathBuf) {
+        let (sender, receiver) = mpsc::channel();
+        let waker = ui.waker();
+        self.history_pending = Some(receiver);
+        self.history_home = Some(home.clone());
+        self.refresh_history = false;
+        thread::spawn(move || {
+            let _ = sender.send(read_history(home));
+            waker.wake();
+        });
+    }
+
+    fn show_history(&mut self, ui: &mut Ui<'_>, home: &Path) {
+        if self.history_home.as_deref() != Some(home) {
+            self.history = History::default();
+            self.load_history(ui, home.to_path_buf());
+        } else if self.refresh_history && self.history_pending.is_none() {
+            self.load_history(ui, home.to_path_buf());
+        }
+        ui.card().w_fill().gap(GAP).children(|ui| {
+            ui.row().w_fill().items_center().gap(GAP).children(|ui| {
+                ui.text("Biên nhận gửi").font_semibold().text_size(CARD_SIZE);
+                if ui
+                    .button("Đọc lại biên nhận")
+                    .outline()
+                    .disabled(self.history_pending.is_some())
+                    .clicked()
+                {
+                    self.load_history(ui, home.to_path_buf());
+                }
+            });
+            if !self.history.error.is_empty() {
+                ui.alert(&self.history.error).warning();
+            } else if self.history.receipts.is_empty() {
+                let status = if self.history_pending.is_some() {
+                    "Đang đọc…"
+                } else {
+                    "Chưa có biên nhận."
+                };
+                ui.text(status).muted();
+            }
+            for receipt in &self.history.receipts {
+                ui.row().w_fill().items_center().gap(SMALL).children(|ui| {
+                    ui.text(&receipt.id).selectable();
+                    ui.text(if receipt.machine.is_empty() {
+                        "Chưa rõ máy"
+                    } else {
+                        &receipt.machine
+                    });
+                    if let Some(created) = receipt.created {
+                        let age = fleet::now().saturating_sub(created);
+                        ui.text(format!("{age} giây trước")).muted();
+                    }
+                    match receipt.state {
+                        State::Sent => {
+                            ui.badge("Đã vào hộp thư").success();
+                        }
+                        State::Uncertain => {
+                            ui.badge("Chưa xác định").warning();
+                        }
+                        State::Blocked => {
+                            ui.badge("Bị chặn").warning();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     pub fn show(&mut self, ui: &mut Ui<'_>, home: PathBuf, machines: &[Machine]) {
+        self.show_history(ui, &home);
         self.poll();
         let locked = self.busy();
         ui.card().w_fill().gap(GAP).children(|ui| {
@@ -212,7 +331,29 @@ impl Dispatch {
 
 #[cfg(test)]
 pub fn fixture() -> Dispatch {
-    Dispatch{worker:"vm-mini".into(),body:"Dự án catalog\nKiểm tra bộ lọc tìm kiếm và báo kết quả kiểm thử. Không thay đổi dữ liệu.".into(),..Default::default()}
+    Dispatch {
+        worker: "vm-mini".into(),
+        body: "Dự án catalog\nKiểm tra bộ lọc tìm kiếm và báo kết quả kiểm thử. Không thay đổi dữ liệu.".into(),
+        history_home: Some(PathBuf::from("/Users/demo/Documents/firstmate")),
+        history: History {
+            receipts: vec![
+                HistoryEntry {
+                    id: "0123456789abcdef".into(),
+                    machine: "vm-mini".into(),
+                    state: State::Sent,
+                    created: Some(fleet::now()),
+                },
+                HistoryEntry {
+                    id: "abcdef0123456789".into(),
+                    machine: "vm-techcoop".into(),
+                    state: State::Uncertain,
+                    created: Some(fleet::now()),
+                },
+            ],
+            error: String::new(),
+        },
+        ..Default::default()
+    }
 }
 
 #[test]
