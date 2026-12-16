@@ -302,10 +302,11 @@ class DispatchTests(unittest.TestCase):
         with patch.object(dispatch.subprocess, "run", return_value=Mock(stdout="acknowledged\n")) as run:
             reply = dispatch.main([dispatch.CHECK_RECEIPT, FIRST], BytesIO())
         self.assertEqual(reply, {"state": dispatch.ACKNOWLEDGED})
+        run.assert_called_once()
         command = run.call_args.args[0]
-        self.assertEqual(command, [self.home / "bin/fm-on.sh", MACHINE,
+        self.assertEqual(command, [self.home / "bin/fm-on.sh", "--expect-route",
+                                   "mini", "/repo", "/mate", MACHINE,
                                    "fm-remote-secondmate-control.sh", "receipt", MACHINE, FIRST])
-        self.assertEqual(len(self.sends), 1)
         self.assertEqual((self.meta.parent / dispatch.DB).read_bytes(), before)
 
     def test_remote_receipt_rejects_changed_route_and_untrusted_output(self):

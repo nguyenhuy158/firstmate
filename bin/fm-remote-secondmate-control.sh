@@ -72,6 +72,66 @@ die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 validate_id() { case "$1" in ''|*[!A-Za-z0-9._-]*) die "invalid secondmate id: $1" ;; esac; }
 
+validate_home() { # <id>
+  local id=$1 marker
+  [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ] || die "remote secondmate home is unavailable or unsafe"
+  [ -f "$TARGET_HOME/.fm-secondmate-home" ] && [ ! -L "$TARGET_HOME/.fm-secondmate-home" ] \
+    || die "remote home is not a seeded secondmate home"
+  marker=$(cat "$TARGET_HOME/.fm-secondmate-home")
+  [ "$marker" = "$id" ] || die "remote home belongs to $marker, not $id"
+  [ -f "$TARGET_HOME/AGENTS.md" ] && [ -d "$TARGET_HOME/bin" ] || die "remote home is not a Firstmate checkout"
+}
+
+cmd_receipt() {
+  local id=$1 delivery=$2 inbox handled marker directory record line state
+  local receipt_id_pattern='^[a-f0-9]{16}$'
+  local separator=--
+  local unknown=unknown queued=mailbox acknowledged=acknowledged
+  validate_id "$id"
+  validate_home "$id"
+  [[ $delivery =~ $receipt_id_pattern ]] || die "invalid delivery id"
+  inbox=$(fm_task_inbox_dir "$CONTROL_STATE" "$id")
+  handled=$(fm_task_inbox_handled_dir "$CONTROL_STATE" "$id")
+  marker="${FM_FROMFIRST_MARK}delivery=$delivery "
+  state=$unknown
+  for directory in "$TARGET_HOME/state" "$CONTROL_STATE" "$inbox" "$handled"; do
+    [ ! -L "$directory" ] || die "unsafe receipt directory"
+  done
+  for directory in "$inbox" "$handled"; do
+    [ -d "$directory" ] || continue
+    [ -r "$directory" ] && [ -x "$directory" ] || die "receipt directory is unreadable"
+    for record in "$directory"/*.msg; do
+      [ -f "$record" ] && [ ! -L "$record" ] || continue
+      fm_task_inbox_seq_of "${record##*/}" >/dev/null || continue
+      fm_task_inbox_is_fire_and_forget "$record" || continue
+      line=
+      {
+        while IFS= read -r line && [ "$line" != "$separator" ]; do :; done
+        [ "$line" = "$separator" ] && IFS= read -r line
+      } 2>/dev/null < "$record" || continue
+      [[ $line == "$marker"* ]] || continue
+      if [ "$directory" = "$handled" ]; then
+        state=$acknowledged
+      else
+        state=$queued
+      fi
+      break
+    done
+  done
+  printf '%s\n' "$state"
+}
+
+if [ "${1:-}" = receipt ]; then
+  shift
+  [ "$#" -eq 2 ] || usage
+  # shellcheck source=bin/fm-marker-lib.sh
+  . "$SCRIPT_DIR/fm-marker-lib.sh"
+  # shellcheck source=bin/fm-task-inbox-read-lib.sh
+  . "$SCRIPT_DIR/fm-task-inbox-read-lib.sh"
+  cmd_receipt "$@"
+  exit 0
+fi
+
 # Sourcing fm-wake-lib.sh through the libraries below creates "$FM_HOME/state",
 # so recognize an already-retired home before loading them rather than
 # fabricating an unseeded home that every later retirement then refuses.
@@ -100,16 +160,6 @@ remote_herdr_session_resolve() {
   [ -z "$REMOTE_HERDR_SESSION" ] || return 0
   fm_remote_herdr_identity "$FM_ROOT" || return 1
   REMOTE_HERDR_SESSION=$FM_REMOTE_HERDR_SESSION
-}
-
-validate_home() { # <id>
-  local id=$1 marker
-  [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ] || die "remote secondmate home is unavailable or unsafe"
-  [ -f "$TARGET_HOME/.fm-secondmate-home" ] && [ ! -L "$TARGET_HOME/.fm-secondmate-home" ] \
-    || die "remote home is not a seeded secondmate home"
-  marker=$(cat "$TARGET_HOME/.fm-secondmate-home")
-  [ "$marker" = "$id" ] || die "remote home belongs to $marker, not $id"
-  [ -f "$TARGET_HOME/AGENTS.md" ] && [ -d "$TARGET_HOME/bin" ] || die "remote home is not a Firstmate checkout"
 }
 
 meta_path() { printf '%s/%s.meta\n' "$CONTROL_STATE" "$1"; }
@@ -415,45 +465,6 @@ cmd_send_body() {
   esac
 }
 
-cmd_receipt() {
-  local id=$1 delivery=$2 inbox handled marker directory record line state
-  local receipt_id_pattern='^[a-f0-9]{16}$'
-  local separator=--
-  local unknown=unknown queued=mailbox acknowledged=acknowledged
-  validate_id "$id"
-  validate_home "$id"
-  [[ $delivery =~ $receipt_id_pattern ]] || die "invalid delivery id"
-  inbox=$(fm_task_inbox_dir "$CONTROL_STATE" "$id")
-  handled=$(fm_task_inbox_handled_dir "$CONTROL_STATE" "$id")
-  marker="${FM_FROMFIRST_MARK}delivery=$delivery "
-  state=$unknown
-  for directory in "$TARGET_HOME/state" "$CONTROL_STATE" "$inbox" "$handled"; do
-    [ ! -L "$directory" ] || die "unsafe receipt directory"
-  done
-  for directory in "$inbox" "$handled"; do
-    [ -d "$directory" ] || continue
-    [ -r "$directory" ] && [ -x "$directory" ] || die "receipt directory is unreadable"
-    for record in "$directory"/*.msg; do
-      [ -f "$record" ] && [ ! -L "$record" ] || continue
-      fm_task_inbox_seq_of "${record##*/}" >/dev/null || continue
-      fm_task_inbox_is_fire_and_forget "$record" || continue
-      line=
-      {
-        while IFS= read -r line && [ "$line" != "$separator" ]; do :; done
-        [ "$line" = "$separator" ] && IFS= read -r line
-      } 2>/dev/null < "$record" || continue
-      [[ $line == "$marker"* ]] || continue
-      if [ "$directory" = "$handled" ]; then
-        state=$acknowledged
-      else
-        state=$queued
-      fi
-      break
-    done
-  done
-  printf '%s\n' "$state"
-}
-
 cmd_send() {
   local id=$1 message=$2 delivery_mode=${3:-}
   [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
@@ -605,7 +616,6 @@ case "${1:-}" in
   send-stdin) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_send_stdin "$@" ;;
   key) shift; [ "$#" -eq 2 ] || usage; cmd_key "$@" ;;
   capture) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_capture "$@" ;;
-  receipt) shift; [ "$#" -eq 2 ] || usage; cmd_receipt "$@" ;;
   observe) shift; [ "$#" -eq 1 ] || usage; cmd_observe "$@" ;;
   sync) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_sync "$@" ;;
   update) shift; [ "$#" -eq 1 ] || usage; cmd_update "$@" ;;

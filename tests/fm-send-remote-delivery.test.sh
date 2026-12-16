@@ -419,6 +419,34 @@ test_remote_single_attempt_stops_after_transport_loss() {
   pass "fm-send remote: single attempt leaves transport loss unconfirmed"
 }
 
+test_remote_receipt_route_and_missing_home() {
+  local dir fb ssh_log home rhome receipt
+  local -a query
+  dir="$TMP_ROOT/receipt"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"
+  rhome="$dir/retired"
+  home=$(setup_remote_parent_home receipt "$rhome")
+  query=(rsm fm-remote-secondmate-control.sh receipt rsm 0123456789abcdef)
+  send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route old-mac /remote/root "$rhome" "${query[@]}" &&
+    fail "receipt accepted a replacement host"
+  send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route remote-mac /old/root "$rhome" "${query[@]}" &&
+    fail "receipt accepted a replacement root"
+  send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route remote-mac /remote/root /old/home "${query[@]}" &&
+    fail "receipt accepted a replacement home"
+  [ ! -e "$ssh_log.count" ] || fail "stale receipt route reached SSH"
+  send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route remote-mac /remote/root "$rhome" "${query[@]}" &&
+    fail "receipt accepted a retired home"
+  [ "$(cat "$ssh_log.count")" = 1 ] || fail "matching route did not reach SSH exactly once"
+  [ ! -e "$rhome" ] || fail "receipt recreated a retired home"
+  mkdir -p "$rhome/bin"
+  printf 'rsm\n' > "$rhome/.fm-secondmate-home"
+  : > "$rhome/AGENTS.md"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route remote-mac /remote/root "$rhome" "${query[@]}")
+  [ "$receipt" = unknown ] || fail "missing inbox should give an unknown receipt"
+  [ ! -e "$rhome/state" ] || fail "receipt created missing state"
+  pass "remote receipts require the original route and leave missing directories absent"
+}
+
 test_remote_fire_and_forget_never_arms_reply_recovery() {
   local dir fb ssh_log home rhome rc count delivery action receipt record
   dir="$TMP_ROOT/remote-fire-and-forget"; mkdir -p "$dir"
@@ -852,6 +880,7 @@ test_remote_steer_lands_in_remote_inbox
 test_remote_rerun_is_idempotent
 test_remote_retry_failure_preserves_ambiguous_expectation
 test_remote_single_attempt_stops_after_transport_loss
+test_remote_receipt_route_and_missing_home
 test_remote_fire_and_forget_never_arms_reply_recovery
 test_remote_send_revalidates_after_retirement_lock
 test_remote_send_revalidates_parent_route_after_retirement_lock

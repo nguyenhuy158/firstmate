@@ -100,6 +100,8 @@
 #   FM_TASK_INBOX_BUSY_MAX     default 2; consecutive busy-deferred due polls before escalation
 
 _FM_TASK_INBOX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=bin/fm-task-inbox-read-lib.sh
+. "$_FM_TASK_INBOX_LIB_DIR/fm-task-inbox-read-lib.sh"
 # Both dependencies are canonical lint roots in their own right. Keep them as
 # analysis boundaries here so ShellCheck's external-source traversal does not
 # recursively duplicate the full backend graph for every inbox consumer.
@@ -167,25 +169,9 @@ fm_task_inbox_clear_busy() {  # <state-dir> <task-id>
   rm -f "$dir/.busy-state" 2>/dev/null
 }
 
-fm_task_inbox_dir() {  # <state-dir> <task-id>
-  printf '%s/%s.inbox' "$1" "$2"
-}
-
 # Serializes a local inbox enqueue with parking the same task.
 fm_task_inbox_delivery_lock_path() {  # <state-dir> <task-id>
   printf '%s/.%s.inbox-delivery.lock' "$1" "$2"
-}
-
-fm_task_inbox_handled_dir() {  # <state-dir> <task-id>
-  printf '%s/%s.inbox/handled' "$1" "$2"
-}
-
-# Numeric sequence of one record basename, or fail for a non-record name.
-fm_task_inbox_seq_of() {  # <basename>
-  local n=${1%.msg}
-  [ "$n" != "$1" ] || return 1
-  case "$n" in ''|*[!0-9]*) return 1 ;; esac
-  printf '%s' "$((10#$n))"
 }
 
 # Next unused sequence, scanning the inbox root AND handled/ so an
@@ -487,19 +473,6 @@ fm_task_inbox_composer_holds() (  # <backend> <target> <line> [expected-label]
   identity=$(fm_backend_herdr_composer_identity "$2" 2>/dev/null) || return 1
   [ "${identity%%$'\t'*}" = claude ]
 )
-
-fm_task_inbox_is_fire_and_forget() {  # <record-path>
-  local rec=$1
-  if [ ! -f "$rec" ]; then
-    rec="${rec%/*}/handled/${rec##*/}"
-    [ -f "$rec" ] || return 1
-  fi
-  awk '
-    $0 == "--" { exit }
-    $0 == "delivery=fire-and-forget" { found=1 }
-    END { exit(found ? 0 : 1) }
-  ' "$rec"
-}
 
 # Oldest escalation-tracked unhandled record, or fail when none is due.
 fm_task_inbox_oldest_unhandled() {  # <state-dir> <task-id>

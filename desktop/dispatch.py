@@ -65,6 +65,7 @@ TABLES = "SELECT name FROM sqlite_schema"
 QUEUE_TABLE = "held_jobs"
 RECEIPTS = "--receipts"
 CHECK_RECEIPT = "--check-receipt"
+EXPECT_ROUTE = "--expect-route"
 REMOTE_RECEIPT = "receipt"
 MAILBOX, ACKNOWLEDGED, NOT_FOUND, UNAVAILABLE = (
     "mailbox", "acknowledged", "unknown", "unavailable"
@@ -347,7 +348,10 @@ def check_receipt(delivery):
         if not address or fingerprint(*address[:3]) != destination or address[-1] != generation:
             return UNAVAILABLE
         response = subprocess.run(
-            [home / BIN / hosts.REMOTE, machine, hosts.CONTROL, REMOTE_RECEIPT, machine, delivery],
+            [
+                home / BIN / hosts.REMOTE, EXPECT_ROUTE, *address[:3],
+                machine, hosts.CONTROL, REMOTE_RECEIPT, machine, delivery,
+            ],
             cwd=home,
             env=home_environment(home),
             stdin=subprocess.DEVNULL,
