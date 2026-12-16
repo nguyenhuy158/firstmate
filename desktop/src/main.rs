@@ -1,5 +1,4 @@
 use cpui::{App, Bitmap, IconName, Options, Theme, Ui};
-use serde::Deserialize;
 use std::{
     process::Command,
     sync::{LazyLock, mpsc},
@@ -9,11 +8,17 @@ use std::{
 
 const TITLE: &str = "Firstmate";
 const PYTHON: &str = "python3";
-const SCRIPT: &str = include_str!("../fleet.py");
-const ISOLATED: &str = "-I";
-const INLINE: &str = "-c";
-const WINDOW: (i32, i32) = (1000, 740);
-const MINIMUM: (i32, i32) = (900, 580);
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const FLAGS: [&str; 2] = ["-I", "-B"];
+const RESOURCES: &str = "Resources";
+const PATH: &str = "PATH";
+const SYSTEM_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+const USER_PATHS: [&str; 2] = [".local/share/mise/shims", ".local/bin"];
+const COLUMNS: usize = 3;
+const MINI: &str = "vm-mini";
+const SHARED: &str = "vm-techcoop";
+const WINDOW: (i32, i32) = (1120, 790);
+const MINIMUM: (i32, i32) = (990, 580);
 const REFRESH: Duration = Duration::from_secs(60);
 const AGE_TICK: Duration = Duration::from_secs(1);
 const SHORT_SHA: usize = 10;
@@ -28,70 +33,38 @@ static LOGO: LazyLock<Bitmap> = LazyLock::new(|| {
 const TITLE_SIZE: i32 = 26;
 const CARD_SIZE: i32 = 18;
 const ICON: i32 = 20;
-const FILTER_WIDTH: i32 = 245;
 const OWNER_WIDTH: i32 = 134;
 const TASK_WIDTH: i32 = 243;
 const SHA_WIDTH: i32 = 139;
 const LEASE_WIDTH: i32 = 93;
 const EMPTY: &str = "—";
 
-#[derive(Deserialize)]
-struct Snapshot {
-    main: Option<Machine>,
-    #[serde(rename = "vm-mini")]
-    mini: Option<Machine>,
-    #[serde(rename = "vm-techcoop")]
-    shared: Option<Machine>,
-    history: Option<Vec<Drill>>,
-    summary: Option<Summary>,
-}
-#[derive(Deserialize)]
-struct Machine {
-    lanes: Lanes,
-    pressure: Pressure,
-    verdict: Verdict,
-}
-#[derive(Deserialize)]
-struct Lanes {
-    count: u64,
-}
-#[derive(Deserialize)]
-struct Pressure {
-    load1: Option<f32>,
-    avail_gb: Option<f32>,
-    total_gb: Option<f32>,
-    disks: Vec<Disk>,
-}
-#[derive(Deserialize)]
-struct Disk {
-    free_gb: Option<f32>,
-}
-#[derive(Deserialize)]
-struct Verdict {
-    admit: bool,
-    free_lanes: Option<u64>,
-}
-#[derive(Deserialize)]
-struct Summary {
-    endpoints: Vec<Endpoint>,
-    generated: String,
-    valid: bool,
-}
-#[derive(Deserialize)]
-struct Endpoint {
-    id: String,
-    state: String,
-}
-#[derive(Deserialize)]
-struct Drill {
-    task: String,
-    owner: String,
-    generation: u64,
-    checkpoint: Option<String>,
-    done: u64,
-    remaining: u64,
+mod fleet;
+mod settings;
+mod tasks;
+mod updates;
+use fleet::{Drill, Event, Machine, PRIMARY, Snapshot};
+use std::{env, ffi::OsString, path::PathBuf};
+
+fn tool_path() -> OsString {
+    let user = env::home_dir().unwrap_or_default();
+    let paths = USER_PATHS.map(|dir| user.join(dir));
+    env::join_paths(paths.into_iter().chain(env::split_paths(SYSTEM_PATH)))
+        .unwrap_or_else(|_| SYSTEM_PATH.into())
 }
 
+fn python(script: &str) -> Command {
+    let mut cmd = Command::new(PYTHON);
+    let resources = env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join(RESOURCES)));
+    let mut dir = resources.unwrap_or_default();
+    if cfg!(debug_assertions) && !dir.is_dir() {
+        dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    }
+    cmd.args(FLAGS).arg(dir.join(script)).env(PATH, tool_path());
+    cmd
+}
 impl Drill {
     fn label(&self, age: Duration) -> &'static str {
         if self.done == 1 {
@@ -110,36 +83,54 @@ fn amount(number: Option<f32>) -> String {
         .unwrap_or_else(|| EMPTY.into())
 }
 
-fn machine(ui: &mut Ui<'_>, title: &str, icon: IconName, data: Option<&Machine>, local: bool) {
+fn machine(ui: &mut Ui<'_>, m: &Machine, tasks: &[tasks::Task]) {
+    let (title, icon) = match m.home.as_str() {
+        PRIMARY => ("MacBook", IconName::Laptop),
+        MINI => ("Mini", IconName::Cpu),
+        SHARED => ("Techcoop", IconName::Server),
+        other => (other, IconName::Server),
+    };
     ui.card().w_fill().gap(GAP).children(|ui| {
         ui.row().w_fill().items_center().gap(SMALL).children(|ui| {
             let accent = ui.theme().accent;
             ui.icon(icon).size(ICON).text_color(accent);
             ui.text(title).font_semibold().text_size(CARD_SIZE);
             ui.spacer();
-            match data {
-                None => {
-                    ui.badge("Chưa rõ").warning();
-                }
-                Some(_) if local => {
-                    ui.badge("Điều phối").primary();
-                }
-                Some(m) if m.verdict.admit => {
-                    ui.badge(format!(
-                        "{} chỗ trống",
-                        m.verdict.free_lanes.unwrap_or_default()
-                    ))
-                    .success();
-                }
-                Some(_) => {
-                    ui.badge("Tạm chờ").warning();
-                }
+            if m.checked == 0 {
+                ui.badge("Đang đọc");
+            } else if !m.online {
+                ui.badge("Mất kết nối").danger();
+            } else if m.stale() {
+                ui.badge("Dữ liệu cũ").warning();
+            } else if m.home == PRIMARY {
+                ui.badge("Điều phối").primary();
+            } else if m.verdict.admit {
+                ui.badge(
+                    m.verdict
+                        .free_lanes
+                        .map_or_else(|| "Sẵn sàng".into(), |n| format!("{n} chỗ trống")),
+                )
+                .success();
+            } else {
+                ui.badge("Tạm chờ").warning();
             }
         });
-        let Some(m) = data else {
-            ui.text("Không đọc được trạng thái máy.").muted();
+        if !m.online {
+            if m.checked > 0 {
+                ui.text(&m.error).w_fill();
+                let last = m.last_success.map_or_else(
+                    || "Chưa có lần đọc thành công".into(),
+                    |t| {
+                        format!(
+                            "Lần cuối kết nối {} giây trước",
+                            fleet::now().saturating_sub(t)
+                        )
+                    },
+                );
+                ui.text(last).muted().text_sm();
+            }
             return;
-        };
+        }
         let p = &m.pressure;
         let free = p
             .avail_gb
@@ -167,56 +158,125 @@ fn machine(ui: &mut Ui<'_>, title: &str, icon: IconName, data: Option<&Machine>,
             ))
             .text_sm();
         });
-        ui.text(format!("{} worker đã đăng ký", m.lanes.count))
-            .muted()
-            .text_sm();
+        let active = match m.tasks_ok {
+            Some(true)
+                if !m.stale()
+                    && !tasks
+                        .iter()
+                        .any(|t| t.machine() == m.home && !t.confirmed()) =>
+            {
+                tasks
+                    .iter()
+                    .filter(|t| t.machine() == m.home && t.working())
+                    .count()
+                    .to_string()
+            }
+            _ => EMPTY.into(),
+        };
+        ui.text(format!(
+            "{} phiên đăng ký   ·   {active} đang chạy",
+            m.lanes.count
+        ))
+        .text_sm();
+        ui.text(format!(
+            "Đã đọc {} giây trước",
+            fleet::now().saturating_sub(m.checked)
+        ))
+        .text_sm()
+        .muted();
+        if !m.verdict.admit && m.home != PRIMARY {
+            for reason in &m.verdict.reasons {
+                ui.text(reason).w_fill().text_sm().muted();
+            }
+        }
+        if m.tasks_ok == Some(false) {
+            ui.badge("Thiếu dữ liệu phiên").warning();
+        }
     });
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Page {
+    #[default]
+    Fleet,
+    Drills,
+    Settings,
+    Updates,
+}
+const PAGES: [(Page, &str); 4] = [
+    (Page::Fleet, "Tổng quan"),
+    (Page::Drills, "Lịch sử diễn tập"),
+    (Page::Settings, "Cài đặt"),
+    (Page::Updates, "Cập nhật"),
+];
+
 #[derive(Default)]
 struct Dashboard {
-    data: Option<Snapshot>,
-    receiver: Option<mpsc::Receiver<Option<Snapshot>>>,
+    data: Snapshot,
+    receiver: Option<mpsc::Receiver<Event>>,
     updated: Option<Instant>,
-    search: String,
     failed: bool,
+    page: Page,
+    tasks: tasks::TaskView,
+    settings: settings::Settings,
+    updates: updates::Updates,
 }
-
 impl Dashboard {
-    fn refresh(&mut self, ui: &mut Ui<'_>) {
+    fn refresh(&mut self, ui: &Ui<'_>) {
         if self.receiver.is_some() {
             return;
         }
-        let (sender, receiver) = mpsc::channel();
-        self.receiver = Some(receiver);
+        let (send, receive) = mpsc::channel();
+        self.receiver = Some(receive);
         let waker = ui.waker();
+        let home = self.settings.home();
         thread::spawn(move || {
-            let snapshot = Command::new(PYTHON)
-                .args([ISOLATED, INLINE, SCRIPT])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| serde_json::from_slice(&o.stdout).ok());
-            let _ = sender.send(snapshot);
+            let ok = fleet::collect(home, &send, || {
+                waker.wake();
+            });
+            let _ = send.send(Event::Finished(ok));
             waker.wake();
         });
     }
-    fn view(&mut self, ui: &mut Ui<'_>, age: Duration) {
-        let Some(data) = &self.data else {
-            ui.text("Đang đọc trạng thái Firstmate…").muted();
+    fn poll(&mut self) {
+        while let Some(rx) = &self.receiver {
+            let ok = match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => false,
+                Ok(Event::Finished(done)) => done,
+                Ok(event) => {
+                    self.data.accept(event);
+                    continue;
+                }
+            };
+            self.failed = !ok;
+            self.receiver = None;
+            self.updated = Some(Instant::now());
+        }
+    }
+    fn overview(&mut self, ui: &mut Ui<'_>) {
+        if self.data.machines.is_empty() {
+            if !self.failed {
+                ui.text("Đang đọc danh sách máy…").muted();
+            }
             return;
-        };
-        ui.row().w_fill().gap(GAP).children(|ui| {
-            machine(ui, "MacBook", IconName::Laptop, data.main.as_ref(), true);
-            machine(ui, "Mini", IconName::Cpu, data.mini.as_ref(), false);
-            machine(
-                ui,
-                "Techcoop",
-                IconName::Server,
-                data.shared.as_ref(),
-                false,
-            );
-        });
+        }
+        for row in self.data.machines.chunks(COLUMNS) {
+            ui.row().w_fill().items_stretch().gap(GAP).children(|ui| {
+                for m in row {
+                    machine(ui, m, &self.data.tasks);
+                }
+            });
+        }
+        self.tasks.show(ui, &self.data.tasks);
+    }
+    fn drills(&self, ui: &mut Ui<'_>) {
+        let data = &self.data;
+        let age = data.history_at.map(|at| at.elapsed()).unwrap_or_default();
+        if data.history_at.is_none() && self.receiver.is_some() {
+            ui.text("Đang đọc lịch sử D1…");
+            return;
+        }
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().items_center().gap(SMALL).children(|ui| {
                 ui.icon(IconName::Database).size(ICON);
@@ -272,70 +332,12 @@ impl Dashboard {
                 });
             }
         });
-        ui.card().w_fill().gap(GAP).children(|ui| {
-            ui.row().w_fill().items_center().gap(SMALL).children(|ui| {
-                ui.icon(IconName::Layers).size(ICON);
-                ui.text("Phiên Firstmate")
-                    .text_size(CARD_SIZE)
-                    .font_semibold();
-                ui.spacer();
-                ui.text_input(&mut self.search)
-                    .w(FILTER_WIDTH)
-                    .placeholder("Tìm theo tên phiên");
-            });
-            let Some(summary) = &data.summary else {
-                ui.text("Thiếu dữ liệu phiên trên Mac.").muted();
-                return;
-            };
-            ui.row().items_center().gap(SMALL).children(|ui| {
-                if !summary.valid {
-                    ui.badge("Dữ liệu chưa đầy đủ").warning();
-                }
-                ui.text(format!("Bản ghi lúc {}", summary.generated))
-                    .text_sm()
-                    .muted();
-            });
-            let term = self.search.trim().to_lowercase();
-            let mut any = false;
-            for row in summary
-                .endpoints
-                .iter()
-                .filter(|r| r.id.to_lowercase().contains(&term))
-            {
-                any = true;
-                ui.separator();
-                ui.row().w_fill().items_center().gap(GAP).children(|ui| {
-                    ui.icon(IconName::Terminal).size(ICON);
-                    ui.text(&row.id).selectable().truncate();
-                    ui.spacer();
-                    ui.badge(&row.state);
-                });
-            }
-            if !any {
-                ui.text("Không có phiên phù hợp.").muted();
-            }
-        });
     }
 }
-
 impl App for Dashboard {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        if let Some(rx) = &self.receiver {
-            match rx.try_recv() {
-                Ok(value) => {
-                    self.failed = value.is_none();
-                    self.data = value;
-                    self.updated = Some(Instant::now());
-                    self.receiver = None;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.failed = true;
-                    self.updated = Some(Instant::now());
-                    self.receiver = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
+        self.poll();
+        self.updates.tick(ui);
         let age = self.updated.map(|t| t.elapsed()).unwrap_or_default();
         if self.updated.is_none() || age >= REFRESH {
             self.refresh(ui);
@@ -345,8 +347,15 @@ impl App for Dashboard {
             ui.row().items_center().w_fill().gap(GAP).children(|ui| {
                 ui.image(&LOGO).size(LOGO_SIZE, LOGO_SIZE).alt(TITLE);
                 ui.text(TITLE).text_size(TITLE_SIZE).font_bold();
-                ui.separator();
-                ui.text("Tổng quan").muted();
+                ui.badge(format!("v{VERSION}"));
+                if let Some(version) = self.updates.available()
+                    && ui
+                        .button(format!("Có bản mới v{version}"))
+                        .outline()
+                        .clicked()
+                {
+                    self.page = Page::Updates;
+                }
                 ui.spacer();
                 if self.receiver.is_some() {
                     ui.text("Đang cập nhật…").muted();
@@ -365,15 +374,31 @@ impl App for Dashboard {
                     self.refresh(ui);
                 }
             });
+            ui.tabs(&mut self.page, &PAGES).line();
             if self.failed {
-                ui.text("Không đọc được dữ liệu. Kiểm tra Python, FM_HOME và cấu hình Firstmate.")
-                    .muted();
-                return;
+                ui.alert(
+                    "Dữ liệu có thể đã cũ. Kiểm tra Python 3 và thư mục Firstmate trong Cài đặt.",
+                )
+                .warning();
             }
             ui.scroll()
                 .fill()
                 .gap(SECTION)
-                .children(|ui| self.view(ui, age));
+                .children(|ui| match self.page {
+                    Page::Fleet => self.overview(ui),
+                    Page::Drills => self.drills(ui),
+                    Page::Updates => self.updates.show(ui),
+                    Page::Settings => {
+                        if self
+                            .settings
+                            .show(ui, &self.data.machines, self.data.history.is_some())
+                        {
+                            self.receiver = None;
+                            self.data = Snapshot::default();
+                            self.refresh(ui);
+                        }
+                    }
+                });
         });
     }
 }
@@ -392,47 +417,110 @@ fn main() -> Result<(), cpui::Error> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn snapshot() -> Snapshot {
+        let mut data = Snapshot::default();
+        data.accept(Event::Registry {
+            value: vec![PRIMARY.into(), MINI.into(), SHARED.into()],
+        });
+        for (home, registered, free, memory, ram, load, disk) in [
+            (PRIMARY, 3, 0, 12.7, 32, 4.6, 52),
+            (MINI, 1, 1, 8.2, 16, 2.4, 41),
+            (SHARED, 1, 0, 17.0, 32, 4.2, 18),
+        ] {
+            let reasons = if home == SHARED {
+                vec!["Còn 18 GB trống, cần ít nhất 20 GB"]
+            } else {
+                vec![]
+            };
+            data.accept(Event::Machine{home:home.into(),value:json!({
+                "online":true,"checked":fleet::now(),"lanes":{"count":registered},
+                "pressure":{"avail_gb":memory,"total_gb":ram,"load1":load,"disks":[{"free_gb":disk}]},
+                "verdict":{"free_lanes":free,"admit":free>0,"reasons":reasons}
+            })});
+            data.accept(Event::Tasks {
+                home: home.into(),
+                value: Some(
+                    tasks::fixture()
+                        .into_iter()
+                        .filter(|t| t.machine() == home)
+                        .collect(),
+                ),
+            });
+        }
+        data.accept(serde_json::from_value(json!({"kind":"history","value":[
+            {"task":"drill-b173a2f9125bd781","owner":"vm-techcoop","checkpoint":"abcdef0123456789","generation":2,"done":1,"remaining":0},
+            {"task":"drill-19c872038350e4ab","owner":"vm-mini","checkpoint":"b83be9634376","generation":1,"done":0,"remaining":45}
+        ]})).unwrap());
+        data
+    }
+
     #[test]
-    fn renders_snapshot_and_expires_lease() {
-        let host = |registered, free, memory, ram, load, disk| {
-            json!({
-                "lanes":{"count":registered},"pressure":{"avail_gb":memory,"total_gb":ram,"load1":load,"disks":[{"free_gb":disk}]},
-                "verdict":{"free_lanes":free,"admit":true}
-            })
-        };
-        let snapshot: Snapshot=serde_json::from_value(json!({
-            "main":host(3,0,12.7,32,4.6,52),
-            "vm-mini":host(1,1,8.2,16,2.4,41),
-            "vm-techcoop":host(0,1,17.0,32,4.2,28),
-            "summary":{"valid":true,"generated":"2026-12-16T09:00:00Z","endpoints":[
-                {"id":"catalog-search","state":"working"},{"id":"release-notes","state":"review"},
-                {"id":"docs-preview","state":"queued"}]},
-            "history":[
-                {"task":"drill-b173a2f9125bd781","owner":"vm-techcoop","checkpoint":"abcdef0123456789","generation":2,"done":1,"remaining":0},
-                {"task":"drill-19c872038350e4ab","owner":"vm-mini","checkpoint":"b83be9634376","generation":1,"done":0,"remaining":45}]
-        })).unwrap();
-        let history = snapshot.history.as_ref().unwrap();
-        assert_eq!(history[0].label(Duration::ZERO), "Hoàn tất");
-        assert_eq!(history[1].label(Duration::from_secs(45)), "Hết hạn");
+    fn disconnect_and_reconnect_are_isolated() {
+        let mut data = snapshot();
+        let last = data.machines[1].last_success;
+        assert!(last.is_some());
+        data.accept(Event::Machine {
+            home: MINI.into(),
+            value: json!({"checked":fleet::now(),"online":false,"error":"timeout"}),
+        });
+        assert!(!data.machines[1].online);
+        assert_eq!(data.machines[1].last_success, last);
+        assert!(data.machines[2].online);
+        assert_eq!(data.tasks.len(), 3);
+        data.accept(Event::History { value: None });
+        assert!(data.history.is_none());
+        data.accept(Event::Machine {
+            home: MINI.into(),
+            value: json!({"checked":fleet::now(),"online":true}),
+        });
+        assert!(data.machines[1].online);
+        assert!(data.machines[1].error.is_empty());
+        data.accept(Event::Registry {
+            value: vec![PRIMARY.into()],
+        });
+        assert_eq!(data.tasks.len(), 1);
+    }
+
+    #[test]
+    fn renders_desktop_and_expires_lease() {
         let mut app = Dashboard {
-            data: Some(snapshot),
+            data: snapshot(),
             updated: Some(Instant::now()),
+            settings: settings::fixture(),
             ..Default::default()
         };
-        let mut frame = cpui::Offscreen::new(WINDOW.0 as f32, WINDOW.1 as f32, 1.0).unwrap();
-        let mut context = cpui::Context::new(Theme::dark());
-        context.frame(&mut frame, &mut app);
-        let pixels = &frame.snapshot().pixels;
-        assert!(pixels.iter().any(|p| *p != pixels[0]));
-        if let Some(path) = std::env::var_os("FM_CAPTURE") {
-            std::fs::write(
-                path,
-                pixels
-                    .iter()
-                    .flat_map(|p| p.to_le_bytes())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap();
+        app.updates.release = Some(updates::fixture());
+        let history = app.data.history.as_ref().unwrap();
+        assert_eq!(history[0].label(Duration::ZERO), "Hoàn tất");
+        assert_eq!(history[1].label(Duration::from_secs(45)), "Hết hạn");
+        for (name, page) in [
+            ("overview", Page::Fleet),
+            ("details", Page::Fleet),
+            ("drills", Page::Drills),
+            ("settings", Page::Settings),
+            ("updates", Page::Updates),
+        ] {
+            app.page = page;
+            if name == "details" {
+                app.tasks = tasks::TaskView::fixture();
+            }
+
+            let mut frame = cpui::Offscreen::new(WINDOW.0 as f32, WINDOW.1 as f32, 1.0).unwrap();
+            let mut context = cpui::Context::new(Theme::dark());
+            context.frame(&mut frame, &mut app);
+            let pixels = &frame.snapshot().pixels;
+            assert!(pixels.iter().any(|p| *p != pixels[0]));
+            if let Ok(path) = env::var("FM_CAPTURE") {
+                std::fs::write(
+                    format!("{path}-{name}.bgra"),
+                    pixels
+                        .iter()
+                        .flat_map(|p| p.to_le_bytes())
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap();
+            }
         }
     }
 }
