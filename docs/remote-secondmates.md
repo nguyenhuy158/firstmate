@@ -518,8 +518,20 @@ When deduplication finds that the worker already moved the matching record into 
 
 Firstmate Desktop lists each delivery once, newest first, including every uncertain delivery and the 25 most recent confirmed deliveries.
 **Đã vào hộp thư** confirms inbox delivery only, without confirming that work started.
-For **Chưa xác định**, check the original worker's inbox and progress before retrying because the request may already have arrived.
-Refreshing local receipts cannot resolve remote uncertainty.
+For **Chưa xác định**, check the receipt and the worker's progress before retrying because the request may already have arrived.
+
+On a receipt that names a worker, **Kiểm tra VM** looks up that delivery ID on the original secondmate without resending the task, acknowledging the message or changing the saved receipt.
+The result appears beside the local status and cannot confirm that work started or finished.
+
+| Remote result | Meaning |
+| --- | --- |
+| **VM xác nhận đã vào hộp thư** | The message is in the pending inbox. |
+| **Secondmate đã xác nhận đọc** | The secondmate acknowledged reading the message and the record is in the handled archive. |
+| **VM chưa thấy biên nhận** | The check found no matching record in either location, which does not prove delivery failed. |
+| **Chưa kiểm tra được biên nhận trên VM** | The check could not verify the original route or endpoint generation, reach the VM, or read a valid result. |
+
+If the remote code root lacks the receipt helper, the check is unavailable.
+**Đọc lại biên nhận** refreshes only local history.
 
 Desktop sends only when the selected home's `fm-send.sh` confirms single-attempt support.
 If the check fails after an app upgrade, check the script version in that home and update the home if needed.

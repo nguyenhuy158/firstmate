@@ -168,7 +168,8 @@ Expired entries are ignored after seven days and pruned on writes.
 
 In the optional Firstmate Desktop app, open **Giao việc** after restarting to see the selected home's dispatch receipts under **Biên nhận gửi**.
 Choose **Đọc lại biên nhận** to reread local receipts without sending anything or contacting workers.
-Check the [desktop retry rules](docs/remote-secondmates.md#desktop-dispatch-receipts) before resending an uncertain request.
+Choose **Kiểm tra VM** beside a receipt to check it with the original worker without resending the task.
+See [receipt results and retry rules](docs/remote-secondmates.md#desktop-dispatch-receipts) before retrying an uncertain request.
 
 Each machine card in the app has its own **Healthcheck**, a read-only SSH check of the required and optional tools using the worker's account and PATH. It never installs anything.
 The card also shows slots in use against the registered limit.
