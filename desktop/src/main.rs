@@ -1,8 +1,8 @@
-use cpui::{App, IconName, Options, Theme, Ui};
+use cpui::{App, Bitmap, IconName, Options, Theme, Ui};
 use serde::Deserialize;
 use std::{
     process::Command,
-    sync::mpsc,
+    sync::{LazyLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -21,6 +21,10 @@ const PAD: i32 = 24;
 const SECTION: i32 = 18;
 const GAP: i32 = 12;
 const SMALL: i32 = 8;
+const LOGO_SIZE: i32 = 38;
+static LOGO: LazyLock<Bitmap> = LazyLock::new(|| {
+    Bitmap::from_png(include_bytes!("../icons/icon-512.png")).expect("Invalid Firstmate icon")
+});
 const TITLE_SIZE: i32 = 26;
 const CARD_SIZE: i32 = 18;
 const ICON: i32 = 20;
@@ -339,10 +343,7 @@ impl App for Dashboard {
         ui.request_repaint_after(AGE_TICK);
         ui.column().fill().p(PAD).gap(SECTION).children(|ui| {
             ui.row().items_center().w_fill().gap(GAP).children(|ui| {
-                let accent = ui.theme().accent;
-                ui.icon(IconName::Layers)
-                    .size(TITLE_SIZE)
-                    .text_color(accent);
+                ui.image(&LOGO).size(LOGO_SIZE, LOGO_SIZE).alt(TITLE);
                 ui.text(TITLE).text_size(TITLE_SIZE).font_bold();
                 ui.separator();
                 ui.text("Tổng quan").muted();
