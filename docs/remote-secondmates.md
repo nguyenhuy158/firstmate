@@ -521,14 +521,17 @@ Firstmate Desktop lists each delivery once, newest first, including every uncert
 For **Chưa xác định**, check the receipt and the worker's progress before retrying because the request may already have arrived.
 
 On a receipt that names a worker, **Kiểm tra VM** looks up that delivery ID on the original secondmate without resending the task, acknowledging the message or changing the saved receipt.
-The result appears beside the local status and cannot confirm that work started or finished.
+The SSH alias, code root and remote home must match the saved destination.
+The saved and current endpoint generations must also match, but a lookup can proceed if both are absent.
+The result beside the local status is a snapshot and cannot confirm that work started or finished.
+Starting a send to that worker clears the result and discards any pending check.
 
 | Remote result | Meaning |
 | --- | --- |
 | **VM xác nhận đã vào hộp thư** | The message is in the pending inbox. |
 | **Secondmate đã xác nhận đọc** | The secondmate acknowledged reading the message and the record is in the handled archive. |
 | **VM chưa thấy biên nhận** | The check found no matching record in either location, which does not prove delivery failed. |
-| **Chưa kiểm tra được biên nhận trên VM** | The check could not verify the original route or endpoint generation, reach the VM, or read a valid result. |
+| **Chưa kiểm tra được biên nhận trên VM** | The route is missing or changed, the generation differs, SSH failed or timed out, or the VM could not return a valid result. |
 
 If the remote code root lacks the receipt helper, the check is unavailable.
 **Đọc lại biên nhận** refreshes only local history.
