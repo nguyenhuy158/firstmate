@@ -1,3 +1,4 @@
+use crate::pr_badges::Cache;
 use crate::{CARD_SIZE, GAP, Machine, PRIMARY, REFRESH, SMALL, python};
 use cpui::Ui;
 use serde::Deserialize;
@@ -33,7 +34,7 @@ const PARK_RULES: [&str; 4] = [
 ];
 const HEALTH_RULES: [&str; 3] = [
     "Theo dõi PR GitHub đã gắn với task, hồ sơ đóng góp và PR được phát hiện từ nhánh đang làm. Sau khi đóng hoặc merge, PR được đưa vào lịch sử.",
-    "Watcher đọc thông báo GitHub, kiểm tra lại PR chưa có kết quả và quét toàn bộ mỗi 15 phút khi hoạt động. Nút Đọc lại chỉ tải dữ liệu Firstmate đã lưu.",
+    "Watcher đọc thông báo GitHub, kiểm tra lại PR chưa có kết quả và quét toàn bộ mỗi 15 phút khi hoạt động. Nút Đọc lại tải trạng thái Firstmate và các badge GitHub.",
     "Báo khi tác giả cần xử lý, có xung đột hoặc CI lỗi. Mỗi tín hiệu chỉ báo một lần theo commit và tên check. Khi bật Mọi lỗi CI, cùng lỗi phải lặp ở lần kiểm tra sau. Thiếu duyệt hoặc chờ quyền chạy CI chỉ được ghi nhận.",
 ];
 
@@ -86,7 +87,13 @@ impl Row {
                     .chain(self.details.iter())
                     .any(|s| s.to_lowercase().contains(query)))
     }
-    fn show(&self, ui: &mut Ui<'_>, expanded: &mut Option<(String, String)>, kind: Kind) {
+    fn show(
+        &self,
+        ui: &mut Ui<'_>,
+        expanded: &mut Option<(String, String)>,
+        kind: Kind,
+        badges: &Cache,
+    ) {
         let key = (&self.task, &self.url);
         let open = expanded
             .as_ref()
@@ -128,6 +135,7 @@ impl Row {
                 });
             }
         });
+        badges.show(ui, &self.url);
         if !self.note.is_empty() {
             let title = if kind == Kind::Health {
                 "Đã ghi nhận"
@@ -326,7 +334,14 @@ impl Panel {
         self.read = Some(Instant::now());
         self.pending = None;
     }
-    pub fn show(&mut self, ui: &mut Ui<'_>, kind: Kind, home: PathBuf, machines: &[Machine]) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        kind: Kind,
+        home: PathBuf,
+        machines: &[Machine],
+        badges: &mut Cache,
+    ) {
         self.poll();
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().w_fill().gap(SMALL).items_center().children(|ui| {
@@ -362,6 +377,7 @@ impl Panel {
                     .disabled(self.pending.is_some())
                     .clicked()
                 {
+                    badges.invalidate();
                     self.invalidate();
                 }
             });
@@ -382,6 +398,7 @@ impl Panel {
             }
             if self.explain {
                 ui.separator();
+                ui.text("Badge GitHub dùng commit mới nhất, đếm người duyệt trên commit đó và luồng review chưa xử lý. Dấu ? là thiếu dữ liệu. GitHub kiểm tra lại quyền và quy tắc khi merge.").text_sm().w_fill();
                 let rules: &[&str] = match kind {
                     Kind::Park => &PARK_RULES,
                     Kind::Health => &HEALTH_RULES,
@@ -425,10 +442,12 @@ impl Panel {
                     .text_sm();
             }
             let query = self.filter.trim().to_lowercase();
+            let visible = data.rows.iter().filter(|r| r.matches(&query, self.history));
+            badges.update(ui, visible.clone().map(|row| row.url.as_str()));
             let mut found = false;
-            for row in data.rows.iter().filter(|r| r.matches(&query, self.history)) {
+            for row in visible {
                 found = true;
-                row.show(ui, &mut self.expanded, kind);
+                row.show(ui, &mut self.expanded, kind, badges);
             }
             if !found {
                 ui.text("Không có bản ghi phù hợp trên máy này.").muted();
@@ -455,7 +474,7 @@ pub fn fixture(kind: Kind) -> Panel {
     };
     Panel {
         read: Some(Instant::now()),
-        explain: true,
+        explain: false,
         report: Some(Report {
             enabled: Some(true),
             registered: Some(true),
