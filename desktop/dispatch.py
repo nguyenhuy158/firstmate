@@ -37,9 +37,7 @@ NUL = "\x00"
 PREFIX = "New task from Firstmate Desktop. Follow your normal task workflow and record progress in your status file.\n"
 BLOCKED, UNCERTAIN, SENT = "blocked", "uncertain", "sent"
 QUEUED = "Đã ghi vào hộp thư của worker. Chưa xác nhận bắt đầu chạy."
-UNKNOWN = (
-    "Chưa xác nhận được việc gửi. Thử lại cùng máy và nội dung để dùng lại mã gửi."
-)
+UNKNOWN = "Chưa xác nhận được việc gửi. Kiểm tra biên nhận trước khi thử lại."
 INVALID = "Kiểm tra thư mục Firstmate, mã gửi và nội dung công việc."
 NO_ROUTE = "Không xác nhận được đường dẫn đến worker đã đăng ký."
 DB = "desktop-dispatch.sqlite3"
@@ -55,14 +53,13 @@ LOOKUP = """SELECT delivery,digest,route,state FROM receipts
 WHERE id=? OR (digest=? AND state=?) ORDER BY id=? DESC LIMIT 1"""
 RESERVE = "INSERT OR IGNORE INTO receipts VALUES (?,?,?,?,?)"
 CONFIRM = "UPDATE receipts SET state=? WHERE delivery=?"
-PENDING_DESTINATION = """SELECT receipts.delivery FROM dispatch_history
-JOIN receipts ON receipts.id=dispatch_history.delivery
-WHERE dispatch_history.content=? AND receipts.state=?
-AND (receipts.route<>? OR dispatch_history.machine<>? OR dispatch_history.generation<>?) LIMIT 1"""
-LEGACY_PENDING = """SELECT receipts.delivery FROM receipts
+PENDING_DESTINATION = """SELECT receipts.delivery FROM receipts
 LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.delivery
 WHERE receipts.id=receipts.delivery AND receipts.state=?
-AND dispatch_history.delivery IS NULL AND receipts.delivery<>? LIMIT 1"""
+AND (dispatch_history.delivery IS NULL OR (dispatch_history.content=? AND (
+    receipts.route<>? OR dispatch_history.machine<>?
+    OR dispatch_history.generation='' OR dispatch_history.generation<>?
+))) LIMIT 1"""
 LIST_HISTORY = """SELECT receipts.id, COALESCE(dispatch_history.machine,''), receipts.state, dispatch_history.created
 FROM receipts LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.id
 WHERE receipts.id=receipts.delivery
@@ -117,11 +114,6 @@ def deliver(db, home, machine, request_id, body, address, env):
         db.execute(CREATE)
         db.execute(CREATE_HISTORY)
         db.execute(BEGIN)
-        other_route = db.execute(
-            PENDING_DESTINATION, (content, UNCERTAIN, destination, machine, address[-1])
-        ).fetchone()
-        if other_route:
-            return result(BLOCKED, "Lệnh trước có thể đã tới máy khác. Kiểm tra trước khi đổi máy.")
         row = db.execute(LOOKUP, (request_id, digest, UNCERTAIN, request_id)).fetchone()
         delivery = request_id
         if row:
@@ -132,11 +124,13 @@ def deliver(db, home, machine, request_id, body, address, env):
                 )
             if state == SENT:
                 return result(SENT, QUEUED)
-        legacy = db.execute(LEGACY_PENDING, (UNCERTAIN, delivery)).fetchone()
-        if legacy and not row:
+        pending = db.execute(
+            PENDING_DESTINATION, (UNCERTAIN, content, destination, machine, address[-1])
+        ).fetchone()
+        if pending:
             return result(
                 BLOCKED,
-                f"Chưa đối soát được biên nhận cũ {legacy[0]}. Kiểm tra lệnh cũ trước khi gửi việc mới.",
+                f"Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận {pending[0]} trước khi gửi.",
             )
         db.execute(RESERVE, (request_id, delivery, digest, destination, UNCERTAIN))
         db.execute(SAVE_HISTORY, (delivery, machine, content, int(time.time()), address[-1]))

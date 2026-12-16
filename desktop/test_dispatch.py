@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -56,6 +57,7 @@ class DispatchTests(unittest.TestCase):
         return result["state"]
 
     def test_durable_retry_after_reopening(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
         self.outcome = subprocess.TimeoutExpired("private", 1)
         self.assertEqual(self.send(), "uncertain")
         self.outcome = None
@@ -77,6 +79,7 @@ class DispatchTests(unittest.TestCase):
             )
             self.assertEqual(options["env"]["FM_HOME"], str(self.home))
             self.assertEqual(options["env"]["FM_SEND_EXPECTED_REMOTE_HOST"], "mini")
+            self.assertEqual(options["env"]["FM_SEND_EXPECTED_SPAWN_GEN"], "original")
             self.assertNotIn("FM_STATE_OVERRIDE", options["env"])
             self.assertEqual(options["stderr"], subprocess.DEVNULL)
         self.assertNotIn(b"private", (self.meta.parent / dispatch.DB).read_bytes())
@@ -101,6 +104,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(len(self.sends), 1)
 
     def test_history_reads_receipt_without_sending_or_storing_body(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
         self.assertEqual(dispatch.main([dispatch.RECEIPTS], BytesIO()), {"receipts": [], "error": ""})
         self.assertFalse((self.meta.parent / dispatch.DB).exists())
         self.outcome = subprocess.TimeoutExpired("private", 1)
@@ -143,17 +147,52 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(receipt["state"], "blocked")
         self.assertEqual(len(self.sends), 1)
 
+    def test_missing_original_generation_blocks_retry_even_if_marker_appears(self):
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        self.outcome = None
+        self.assertEqual(self.send(), "blocked")
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=replacement\n")
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(self.send(SECOND, body=b"other"), "sent")
+
+    def test_confirmed_markerless_request_is_not_resent(self):
+        self.assertEqual(self.send(), "sent")
+        self.assertEqual(self.send(), "sent")
+        self.assertEqual(len(self.sends), 1)
+
     def test_generation_change_blocks_retry(self):
+        original = self.meta.read_text()
         self.meta.write_text(self.meta.read_text() + "spawn_gen=before\n")
         self.outcome = subprocess.TimeoutExpired("private", 1)
         self.assertEqual(self.send(), "uncertain")
         self.meta.write_text(self.meta.read_text().replace("before", "after"))
         self.outcome = None
         self.assertEqual(self.send(), "blocked")
+        self.meta.write_text(original)
+        self.assertEqual(self.send(SECOND), "blocked")
         self.assertEqual(len(self.sends), 1)
 
+    def test_legacy_same_address_retry_cannot_adopt_current_generation(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=replacement\n")
+        digest = dispatch.fingerprint(MACHINE, TASK.decode())
+        route = dispatch.fingerprint("mini", "/repo", "/mate")
+        with closing(sqlite3.connect(self.meta.parent / dispatch.DB)) as db, db:
+            db.execute(dispatch.CREATE)
+            db.execute(dispatch.RESERVE, (FIRST, FIRST, digest, route, "uncertain"))
+        before = dispatch.main([dispatch.RECEIPTS], BytesIO())
+        with patch.object(dispatch.subprocess, "run", side_effect=self.run_tool):
+            for key in (FIRST, SECOND):
+                receipt = dispatch.main([MACHINE, key], BytesIO(TASK))
+                self.assertEqual(receipt["state"], "blocked")
+                self.assertIn(FIRST, receipt["message"])
+        self.assertFalse(self.sends)
+        self.assertEqual(dispatch.main([dispatch.RECEIPTS], BytesIO()), before)
+
     def test_old_unknown_receipt_remains_visible_and_blocks_unmatched_send(self):
-        with sqlite3.connect(self.meta.parent / dispatch.DB) as db:
+        with closing(sqlite3.connect(self.meta.parent / dispatch.DB)) as db, db:
             db.execute(dispatch.CREATE)
             db.execute(dispatch.RESERVE, (FIRST, FIRST, "old-digest", "old-route", dispatch.UNCERTAIN))
             for number in range(dispatch.HISTORY_LIMIT + 1):
