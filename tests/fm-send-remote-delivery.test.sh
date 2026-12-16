@@ -461,6 +461,17 @@ test_remote_receipt_route_and_missing_home() {
   printf '%s\n' schema=fm-task-inbox.v1 -- "$marker" delivery=fire-and-forget > "$inbox/handled/3.msg"
   receipt=$(send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" "${query[@]}")
   [ "$receipt" = unknown ] || fail "receipt matched a symlink, body mention or misplaced header"
+  cp "$dir/outside" "$inbox/handled/4.msg" || fail "cannot seed handled receipt"
+  chmod 000 "$inbox/handled/4.msg" || fail "cannot restrict handled receipt"
+  if [ ! -r "$inbox/handled/4.msg" ]; then
+    if send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" "${query[@]}" >"$dir/result" 2>"$dir/error"; then
+      fail "unreadable receipt returned a successful lookup"
+    fi
+    [ ! -s "$dir/result" ] || fail "unreadable receipt emitted a delivery state"
+  fi
+  rm "$inbox/handled/4.msg" || fail "cannot remove fixture receipt"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" "${query[@]}") || fail "missing receipt failed lookup"
+  [ "$receipt" = unknown ] || fail "missing receipt should be unknown"
   pass "remote receipts require the original route and leave missing directories absent"
 }
 

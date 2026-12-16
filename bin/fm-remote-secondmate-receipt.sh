@@ -31,14 +31,41 @@ exec perl -MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK -e '
   use constant BODY_SEPARATOR => "\n--\n";
   my ($marker, $inbox, $handled) = @ARGV;
   for my $directory ($inbox, $handled) {
-    next unless -d $directory;
-    opendir my $records, $directory or die "receipt directory is unreadable\n";
-    while (defined(my $name = readdir $records)) {
+    unless (lstat $directory) {
+      next if $!{ENOENT};
+      die "cannot inspect receipt directory\n";
+    }
+    die "invalid receipt directory\n" unless -d _;
+    my $records;
+    unless (opendir $records, $directory) {
+      next if $!{ENOENT};
+      die "receipt directory is unreadable\n";
+    }
+    while (1) {
+      $! = 0;
+      my $name = readdir $records;
+      unless (defined $name) {
+        die "cannot list receipts\n" if $!;
+        last;
+      }
       next unless $name =~ /\A[0-9]+\.msg\z/;
       my $path = "$directory/$name";
-      next if -l $path || !-f $path;
-      sysopen my $record, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK or next;
-      next unless sysread $record, my $prefix, PREFIX_BYTES;
+      unless (lstat $path) {
+        next if $!{ENOENT};
+        die "cannot inspect receipt\n";
+      }
+      next unless -f _;
+      my $record;
+      unless (sysopen $record, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) {
+        next if $!{ENOENT};
+        die "cannot open receipt\n";
+      }
+      my $prefix = "";
+      while (length($prefix) < PREFIX_BYTES) {
+        my $count = sysread $record, $prefix, PREFIX_BYTES - length($prefix), length($prefix);
+        die "cannot read receipt\n" unless defined $count;
+        last unless $count;
+      }
       my $separator = index($prefix, BODY_SEPARATOR);
       next if $separator < 0;
       my $body = $separator + length(BODY_SEPARATOR);
