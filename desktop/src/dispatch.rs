@@ -13,6 +13,7 @@ use std::{
 const RESUME: &str = "--resume";
 const SCRIPT: &str = "dispatch.py";
 const RECEIPTS_ARG: &str = "--receipts";
+const CHECK_RECEIPT_ARG: &str = "--check-receipt";
 const RANDOM: &str = "/dev/urandom";
 const HOME: &str = "FM_HOME";
 const INPUT_ROWS: u32 = 6;
@@ -64,6 +65,44 @@ fn read_history(home: PathBuf) -> History {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RemoteReceipt {
+    Mailbox,
+    Acknowledged,
+    Unknown,
+    Unavailable,
+}
+
+impl RemoteReceipt {
+    fn label(&self) -> &str {
+        match self {
+            Self::Mailbox => "VM xác nhận đã vào hộp thư",
+            Self::Acknowledged => "Secondmate đã xác nhận đọc",
+            Self::Unknown => "VM chưa thấy biên nhận",
+            Self::Unavailable => "Chưa kiểm tra được biên nhận trên VM",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RemoteReply {
+    state: RemoteReceipt,
+}
+
+fn read_remote_receipt(home: PathBuf, id: &str) -> RemoteReceipt {
+    python(SCRIPT)
+        .env(HOME, home)
+        .args([CHECK_RECEIPT_ARG, id])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice::<RemoteReply>(&output.stdout).ok())
+        .map_or(RemoteReceipt::Unavailable, |reply| reply.state)
+}
+
 fn request_id() -> std::io::Result<String> {
     let mut bytes = [0; size_of::<u64>()];
     File::open(RANDOM)?.read_exact(&mut bytes)?;
@@ -105,6 +144,8 @@ pub struct Dispatch {
     history_pending: Option<Receiver<History>>,
     history: History,
     refresh_history: bool,
+    remote_pending: Option<Receiver<(String, RemoteReceipt)>>,
+    remote_receipt: Option<(String, RemoteReceipt)>,
 }
 
 impl Dispatch {
@@ -116,6 +157,16 @@ impl Dispatch {
                 .is_some_and(|r| r.state == State::Uncertain)
     }
     pub fn poll(&mut self) {
+        if let Some(remote) = &self.remote_pending {
+            match remote.try_recv() {
+                Ok(receipt) => {
+                    self.remote_receipt = Some(receipt);
+                    self.remote_pending = None;
+                }
+                Err(TryRecvError::Disconnected) => self.remote_pending = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         if let Some(history) = &self.history_pending {
             match history.try_recv() {
                 Ok(updated) => {
@@ -188,10 +239,13 @@ impl Dispatch {
     fn show_history(&mut self, ui: &mut Ui<'_>, home: &Path) {
         if self.history_home.as_deref() != Some(home) {
             self.history = History::default();
+            self.remote_pending = None;
+            self.remote_receipt = None;
             self.load_history(ui, home.to_path_buf());
         } else if self.refresh_history && self.history_pending.is_none() {
             self.load_history(ui, home.to_path_buf());
         }
+        let mut check = None;
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().w_fill().items_center().gap(GAP).children(|ui| {
                 ui.text("Biên nhận gửi")
@@ -246,6 +300,21 @@ impl Dispatch {
                             ui.badge("Bị chặn").warning();
                         }
                     }
+                    if !receipt.machine.is_empty()
+                        && ui
+                            .button("Kiểm tra VM")
+                            .small()
+                            .outline()
+                            .disabled(self.remote_pending.is_some())
+                            .clicked()
+                    {
+                        check = Some(receipt.id.clone());
+                    }
+                    if let Some((id, remote)) = &self.remote_receipt
+                        && id == &receipt.id
+                    {
+                        ui.text(remote.label()).text_sm();
+                    }
                 });
             }
             if let Some((worker, id)) = resume {
@@ -254,6 +323,18 @@ impl Dispatch {
                 self.send(ui, home.to_path_buf());
             }
         });
+        if let Some(id) = check {
+            let (send, receive) = mpsc::channel();
+            let waker = ui.waker();
+            let home = home.to_path_buf();
+            self.remote_pending = Some(receive);
+            self.remote_receipt = None;
+            thread::spawn(move || {
+                let receipt = read_remote_receipt(home, &id);
+                let _ = send.send((id, receipt));
+                waker.wake();
+            });
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui<'_>, home: PathBuf, machines: &[Machine]) {

@@ -64,6 +64,15 @@ USED = "SELECT 1 FROM receipts WHERE id=?"
 TABLES = "SELECT name FROM sqlite_schema"
 QUEUE_TABLE = "held_jobs"
 RECEIPTS = "--receipts"
+CHECK_RECEIPT = "--check-receipt"
+REMOTE_RECEIPT = "receipt"
+MAILBOX, ACKNOWLEDGED, NOT_FOUND, UNAVAILABLE = (
+    "mailbox", "acknowledged", "unknown", "unavailable"
+)
+REMOTE_STATES = {MAILBOX, ACKNOWLEDGED, NOT_FOUND}
+FIND_RECEIPT_ROUTE = """SELECT dispatch_history.machine, receipts.route, dispatch_history.generation
+FROM receipts JOIN dispatch_history ON dispatch_history.delivery=receipts.delivery
+WHERE receipts.id=? AND receipts.id=receipts.delivery"""
 READ_ONLY = "?mode=ro"
 HISTORY_LIMIT = 25
 CREATE_HISTORY = """CREATE TABLE IF NOT EXISTS dispatch_history
@@ -218,6 +227,13 @@ def receipt_database(home, create=False):
     return target
 
 
+def home_environment(home):
+    return {
+        **{key: value for key, value in os.environ.items() if not key.startswith(ENV_PREFIX)},
+        HOME: str(home),
+    }
+
+
 def dispatch(machine, request_id, raw, resume=False):
     home = Path(os.environ.get(HOME, ""))
     if not home.is_absolute() or not ID.fullmatch(request_id) or len(raw) > MAX_BYTES:
@@ -257,12 +273,7 @@ def dispatch(machine, request_id, raw, resume=False):
 
 
 def send_ready(db, home, machine, request_id, body, address):
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(ENV_PREFIX)
-    }
-    env[HOME] = str(home)
+    env = home_environment(home)
 
     def probe(*args):
         return subprocess.run(
@@ -318,12 +329,48 @@ def receipts(home=None):
     }
 
 
+def check_receipt(delivery):
+    home = Path(os.environ.get(HOME, ""))
+    if not home.is_absolute() or not ID.fullmatch(delivery):
+        return UNAVAILABLE
+    home = home.resolve()
+    database = home / tasks.STATE_DIR / DB
+    if database.resolve() != database or not database.is_file():
+        return UNAVAILABLE
+    try:
+        with closing(sqlite3.connect(database.as_uri() + READ_ONLY, uri=True)) as db:
+            saved = db.execute(FIND_RECEIPT_ROUTE, (delivery,)).fetchone()
+        if not saved:
+            return UNAVAILABLE
+        machine, destination, generation = saved
+        address = route(home, machine)
+        if not address or fingerprint(*address[:3]) != destination or address[-1] != generation:
+            return UNAVAILABLE
+        response = subprocess.run(
+            [home / BIN / hosts.REMOTE, machine, hosts.CONTROL, REMOTE_RECEIPT, machine, delivery],
+            cwd=home,
+            env=home_environment(home),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=True,
+            timeout=PROBE_TIMEOUT,
+            text=True,
+        ).stdout.strip()
+        if response in REMOTE_STATES and route(home, machine) == address:
+            return response
+    except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error):
+        pass
+    return UNAVAILABLE
+
+
 def main(args, stream):
     try:
         if args == [RECEIPTS]:
             return receipts()
         if len(args) == 3 and args[0] == RESUME:
             return dispatch(args[1], args[2], b"", resume=True)
+        if len(args) == 2 and args[0] == CHECK_RECEIPT:
+            return {"state": check_receipt(args[1])}
         machine, request_id = args
         return dispatch(machine, request_id, stream.read(MAX_BYTES + 1))
     except (OSError, ValueError, sqlite3.Error):

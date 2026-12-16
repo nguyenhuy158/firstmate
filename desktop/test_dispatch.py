@@ -295,3 +295,26 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.send(SECOND), "blocked")
         self.assertFalse(self.sends)
         self.assertEqual(dispatch.receipts()["receipts"], restored)
+
+    def test_remote_receipt_uses_saved_route_without_sending(self):
+        self.assertEqual(self.send(), dispatch.SENT)
+        before = (self.meta.parent / dispatch.DB).read_bytes()
+        with patch.object(dispatch.subprocess, "run", return_value=Mock(stdout="acknowledged\n")) as run:
+            reply = dispatch.main([dispatch.CHECK_RECEIPT, FIRST], BytesIO())
+        self.assertEqual(reply, {"state": dispatch.ACKNOWLEDGED})
+        command = run.call_args.args[0]
+        self.assertEqual(command, [self.home / "bin/fm-on.sh", MACHINE,
+                                   "fm-remote-secondmate-control.sh", "receipt", MACHINE, FIRST])
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual((self.meta.parent / dispatch.DB).read_bytes(), before)
+
+    def test_remote_receipt_rejects_changed_route_and_untrusted_output(self):
+        self.assertEqual(self.send(), dispatch.SENT)
+        with patch.object(dispatch.subprocess, "run", return_value=Mock(stdout="token=private")):
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.UNAVAILABLE)
+        with patch.object(dispatch.subprocess, "run", side_effect=subprocess.TimeoutExpired("private", 1)):
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.UNAVAILABLE)
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=replacement\n")
+        with patch.object(dispatch.subprocess, "run") as run:
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.UNAVAILABLE)
+            run.assert_not_called()
