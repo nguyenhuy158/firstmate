@@ -1,12 +1,12 @@
-from contextlib import closing
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
 
 if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,6 +18,11 @@ ENV_PREFIX = "FM_"
 HOME = "FM_HOME"
 EXPECTED_HOST = "FM_SEND_EXPECTED_REMOTE_HOST"
 EXPECTED_GENERATION = "FM_SEND_EXPECTED_SPAWN_GEN"
+SINGLE_ATTEMPT = "FM_SEND_SINGLE_ATTEMPT"
+SINGLE_ATTEMPT_PROBE = "--supports-single-attempt"
+SINGLE_ATTEMPT_CAPABILITY = b"fire-and-forget-single-attempt-v1\n"
+UNSUPPORTED = "Không xác nhận được chế độ gửi một lần. Kiểm tra phiên bản fm-send.sh."
+ENABLED = "1"
 HOST = "remote_host"
 ROOT = "remote_root"
 ENDPOINT = "endpoint_task_id"
@@ -36,22 +41,41 @@ NUL = "\x00"
 PREFIX = "New task from Firstmate Desktop. Follow your normal task workflow and record progress in your status file.\n"
 BLOCKED, UNCERTAIN, SENT = "blocked", "uncertain", "sent"
 QUEUED = "Đã ghi vào hộp thư của worker. Chưa xác nhận bắt đầu chạy."
-UNKNOWN = (
-    "Chưa xác nhận được việc gửi. Thử lại cùng máy và nội dung để dùng lại mã gửi."
-)
+UNKNOWN = "Chưa xác nhận được việc gửi. Kiểm tra biên nhận trước khi thử lại."
 INVALID = "Kiểm tra thư mục Firstmate, mã gửi và nội dung công việc."
 NO_ROUTE = "Không xác nhận được đường dẫn đến worker đã đăng ký."
 DB = "desktop-dispatch.sqlite3"
+RECEIPTS = "--receipts"
+READ_ONLY = "?mode=ro"
+HISTORY_LIMIT = 25
+CREATE_HISTORY = """CREATE TABLE IF NOT EXISTS dispatch_history
+(delivery TEXT PRIMARY KEY, machine TEXT NOT NULL, content TEXT NOT NULL, generation TEXT NOT NULL)"""
+SAVE_HISTORY = "INSERT OR IGNORE INTO dispatch_history VALUES (?,?,?,?)"
 CREATE = "CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, delivery TEXT, digest TEXT, route TEXT, state TEXT)"
 BEGIN = "BEGIN IMMEDIATE"
 LOOKUP = """SELECT delivery,digest,route,state FROM receipts
 WHERE id=? OR (digest=? AND state=?) ORDER BY id=? DESC LIMIT 1"""
 RESERVE = "INSERT OR IGNORE INTO receipts VALUES (?,?,?,?,?)"
 CONFIRM = "UPDATE receipts SET state=? WHERE delivery=?"
+PENDING_DESTINATION = """SELECT receipts.delivery FROM receipts
+LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.delivery
+WHERE receipts.id=receipts.delivery AND receipts.state=?
+AND (dispatch_history.delivery IS NULL OR (dispatch_history.content=? AND (
+    receipts.route<>? OR dispatch_history.machine<>?
+    OR dispatch_history.generation='' OR dispatch_history.generation<>?
+))) LIMIT 1"""
+HISTORY_SELECTION = """
+WHERE receipts.id=receipts.delivery
+AND (receipts.state=:pending OR receipts.id IN (
+    SELECT id FROM receipts WHERE id=delivery AND state<>:pending ORDER BY rowid DESC LIMIT :limit
+)) ORDER BY receipts.rowid DESC"""
+LIST_HISTORY = """SELECT receipts.id, COALESCE(dispatch_history.machine,''), receipts.state
+FROM receipts LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.id""" + HISTORY_SELECTION
+LEGACY_HISTORY = "SELECT id, '', state FROM receipts" + HISTORY_SELECTION
 
 
 def result(state, message):
-    return dict(state=state, message=message)
+    return {"state": state, "message": message}
 
 
 def route(home, machine):
@@ -86,9 +110,11 @@ def fingerprint(*parts):
 
 def deliver(db, home, machine, request_id, body, address, env):
     digest = fingerprint(machine, body)
+    content = fingerprint(body)
     destination = fingerprint(*address[:3])
     with db:
         db.execute(CREATE)
+        db.execute(CREATE_HISTORY)
         db.execute(BEGIN)
         row = db.execute(LOOKUP, (request_id, digest, UNCERTAIN, request_id)).fetchone()
         delivery = request_id
@@ -100,10 +126,35 @@ def deliver(db, home, machine, request_id, body, address, env):
                 )
             if state == SENT:
                 return result(SENT, QUEUED)
+        pending = db.execute(
+            PENDING_DESTINATION, (UNCERTAIN, content, destination, machine, address[-1])
+        ).fetchone()
+        if pending:
+            return result(
+                BLOCKED,
+                f"Không xác nhận được đích gửi ban đầu. Kiểm tra biên nhận {pending[0]} trước khi gửi.",
+            )
+        transport = home / BIN / SEND
+        try:
+            capability = subprocess.run(
+                [transport, SINGLE_ATTEMPT_PROBE],
+                cwd=home,
+                env=env,
+                timeout=PROBE_TIMEOUT,
+                check=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return result(BLOCKED, UNSUPPORTED)
+        if capability != SINGLE_ATTEMPT_CAPABILITY:
+            return result(BLOCKED, UNSUPPORTED)
         db.execute(RESERVE, (request_id, delivery, digest, destination, UNCERTAIN))
+        db.execute(SAVE_HISTORY, (delivery, machine, content, address[-1]))
     try:
         subprocess.run(
-            [home / BIN / SEND, machine, DELIVERY, delivery, PREFIX + body],
+            [transport, machine, DELIVERY, delivery, PREFIX + body],
             cwd=home,
             env=env,
             timeout=SEND_TIMEOUT,
@@ -158,15 +209,46 @@ def dispatch(machine, request_id, raw):
     if route(home, machine) != address:
         return result(BLOCKED, NO_ROUTE)
     env[EXPECTED_HOST], env[EXPECTED_GENERATION] = address[0], address[-1]
+    env[SINGLE_ATTEMPT] = ENABLED
     with closing(sqlite3.connect(db_path)) as db:
         return deliver(db, home, machine, request_id, body, address, env)
 
 
+def receipts():
+    home = Path(os.environ.get(HOME, ""))
+    if not home.is_absolute():
+        return {"receipts": [], "error": INVALID}
+    state = home.resolve() / tasks.STATE_DIR
+    db_path = state / DB
+    if db_path.resolve() != db_path:
+        return {"receipts": [], "error": INVALID}
+    if not db_path.is_file():
+        return {"receipts": [], "error": ""}
+    try:
+        with closing(sqlite3.connect(db_path.as_uri() + READ_ONLY, uri=True)) as db:
+            tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema")}
+            if "receipts" not in tables:
+                return {"receipts": [], "error": ""}
+            query = LIST_HISTORY if "dispatch_history" in tables else LEGACY_HISTORY
+            records = db.execute(query, {"pending": UNCERTAIN, "limit": HISTORY_LIMIT}).fetchall()
+    except (OSError, sqlite3.Error):
+        return {"receipts": [], "error": "Không đọc được biên nhận gửi."}
+    return {
+        "receipts": [
+            {"id": key, "machine": machine, "state": state}
+            for key, machine, state in records
+        ],
+        "error": "",
+    }
+
+
 def main(args, stream):
     try:
+        if args == [RECEIPTS]:
+            return receipts()
         machine, request_id = args
         return dispatch(machine, request_id, stream.read(MAX_BYTES + 1))
-    except Exception:
+    except (OSError, ValueError, sqlite3.Error):
         return result(BLOCKED, INVALID)
 
 

@@ -1,10 +1,12 @@
-from io import BytesIO
 import json
 import os
-from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 import unittest
+from contextlib import closing
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import dispatch
@@ -37,11 +39,18 @@ class DispatchTests(unittest.TestCase):
             "kind=secondmate\nremote_host=mini\nremote_root=/repo\nhome=/mate\nendpoint_task_id=vm-mini\n"
         )
         self.sends = []
+        self.transport = self.home / "bin/fm-send.sh"
+        self.transport.parent.mkdir()
+        self.transport.symlink_to(Path(__file__).resolve().parents[1] / "bin/fm-send.sh")
+        self.probe = subprocess.run
         self.outcome = None
         self.capacity = CAPACITY
 
     def run_tool(self, args, **kwargs):
         if args[0].name == "fm-send.sh":
+            if args == [self.transport, "--supports-single-attempt"]:
+                self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                return self.probe(args, **kwargs)
             self.sends.append((args, kwargs))
             if self.outcome:
                 raise self.outcome
@@ -54,7 +63,42 @@ class DispatchTests(unittest.TestCase):
         self.assertNotIn("private", str(result))
         return result["state"]
 
+    def test_updated_transport_allows_first_dispatch(self):
+        self.assertEqual(self.send(), "sent")
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(dispatch.receipts()["receipts"], [
+            {"id": FIRST, "machine": MACHINE, "state": "sent"}
+        ])
+
+    def test_unverified_transport_never_sends_or_reserves(self):
+        for failure in (
+            subprocess.CalledProcessError(1, "legacy fm-send"),
+            subprocess.TimeoutExpired("fm-send", 1),
+            Mock(stdout=b"fire-and-forget-single-attempt-v1\nextra\n"),
+        ):
+            with self.subTest(failure=failure):
+                self.probe = Mock(side_effect=[failure])
+                self.assertEqual(self.send(), "blocked")
+                self.probe.assert_called_once()
+                self.assertFalse(self.sends)
+                self.assertEqual(dispatch.receipts(), {"receipts": [], "error": ""})
+
+    def test_failed_retry_probe_preserves_pending_receipt_without_alias(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        self.outcome = None
+        self.probe = Mock(return_value=Mock(stdout=b""))
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(dispatch.receipts()["receipts"], [
+            {"id": FIRST, "machine": MACHINE, "state": "uncertain"}
+        ])
+        self.probe = subprocess.run
+        self.assertEqual(self.send(SECOND, body=b"other"), "sent")
+
     def test_durable_retry_after_reopening(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
         self.outcome = subprocess.TimeoutExpired("private", 1)
         self.assertEqual(self.send(), "uncertain")
         self.outcome = None
@@ -76,6 +120,8 @@ class DispatchTests(unittest.TestCase):
             )
             self.assertEqual(options["env"]["FM_HOME"], str(self.home))
             self.assertEqual(options["env"]["FM_SEND_EXPECTED_REMOTE_HOST"], "mini")
+            self.assertEqual(options["env"]["FM_SEND_EXPECTED_SPAWN_GEN"], "original")
+            self.assertEqual(options["env"]["FM_SEND_SINGLE_ATTEMPT"], "1")
             self.assertNotIn("FM_STATE_OVERRIDE", options["env"])
             self.assertEqual(options["stderr"], subprocess.DEVNULL)
         self.assertNotIn(b"private", (self.meta.parent / dispatch.DB).read_bytes())
@@ -91,10 +137,115 @@ class DispatchTests(unittest.TestCase):
         self.assertFalse(self.sends)
 
     def test_capacity_checked_again_and_nonzero_is_uncertain(self):
-        self.outcome = subprocess.CalledProcessError(255, "private", stderr="private")
+        self.outcome = subprocess.CalledProcessError(3, "private", stderr="private")
         self.assertEqual(self.send(), "uncertain")
+        self.assertEqual(self.sends[0][1]["env"]["FM_SEND_SINGLE_ATTEMPT"], "1")
+        self.assertEqual(dispatch.receipts()["receipts"][0]["state"], "uncertain")
         self.capacity = json.dumps({"home": MACHINE, "verdict": {"admit": False}})
         self.assertEqual(self.send(), "blocked")
         self.capacity = json.dumps({"home": "other", "verdict": {"admit": True}})
         self.assertEqual(self.send(), "blocked")
         self.assertEqual(len(self.sends), 1)
+
+    def test_history_reads_receipt_without_sending_or_storing_body(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
+        self.assertEqual(dispatch.main([dispatch.RECEIPTS], BytesIO()), {"receipts": [], "error": ""})
+        self.assertFalse((self.meta.parent / dispatch.DB).exists())
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        pending = dispatch.main([dispatch.RECEIPTS], BytesIO())
+        self.assertEqual(len(pending["receipts"]), 1)
+        row = pending["receipts"][0]
+        self.assertEqual((row["id"], row["machine"], row["state"]), (FIRST, MACHINE, "uncertain"))
+        self.assertNotIn("private", str(pending))
+        self.assertEqual(len(self.sends), 1)
+        self.outcome = None
+        self.assertEqual(self.send(SECOND), "sent")
+        delivered = dispatch.main([dispatch.RECEIPTS], BytesIO())["receipts"]
+        self.assertEqual([(row["id"], row["state"]) for row in delivered], [(FIRST, "sent")])
+
+    def test_unknown_delivery_cannot_be_retried_on_another_route(self):
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        self.outcome = None
+        replacement = "vm-techcoop"
+        registry = self.home / dispatch.hosts.REGISTRY
+        registry.write_text(
+            registry.read_text()
+            + "- vm-techcoop - Build (host: techcoop; root: /repo; home: /mate; scope: build; projects: ; added 2026-12-16)\n"
+        )
+        (self.meta.parent / f"{replacement}.meta").write_text(
+            self.meta.read_text().replace("mini", "techcoop")
+        )
+        self.capacity = CAPACITY.replace(MACHINE, replacement)
+        original_tool = self.run_tool
+
+        def run(args, **kwargs):
+            if args[-1] == replacement:
+                return Mock(stdout="alive")
+            return original_tool(args, **kwargs)
+
+        with patch.object(dispatch.subprocess, "run", side_effect=run):
+            receipt = dispatch.main([replacement, SECOND], BytesIO(TASK))
+        self.assertEqual(receipt["state"], "blocked")
+        self.assertEqual(len(self.sends), 1)
+
+    def test_missing_original_generation_blocks_retry_even_if_marker_appears(self):
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        self.outcome = None
+        self.assertEqual(self.send(), "blocked")
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=replacement\n")
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(self.send(SECOND, body=b"other"), "sent")
+
+    def test_confirmed_markerless_request_is_not_resent(self):
+        self.assertEqual(self.send(), "sent")
+        self.assertEqual(self.send(), "sent")
+        self.assertEqual(len(self.sends), 1)
+
+    def test_generation_change_blocks_retry(self):
+        original = self.meta.read_text()
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=before\n")
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        self.meta.write_text(self.meta.read_text().replace("before", "after"))
+        self.outcome = None
+        self.assertEqual(self.send(), "blocked")
+        self.meta.write_text(original)
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.assertEqual(len(self.sends), 1)
+
+    def test_legacy_same_address_retry_cannot_adopt_current_generation(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=replacement\n")
+        digest = dispatch.fingerprint(MACHINE, TASK.decode())
+        route = dispatch.fingerprint("mini", "/repo", "/mate")
+        with closing(sqlite3.connect(self.meta.parent / dispatch.DB)) as db, db:
+            db.execute(dispatch.CREATE)
+            db.execute(dispatch.RESERVE, (FIRST, FIRST, digest, route, "uncertain"))
+        before = dispatch.main([dispatch.RECEIPTS], BytesIO())
+        with patch.object(dispatch.subprocess, "run", side_effect=self.run_tool):
+            for key in (FIRST, SECOND):
+                receipt = dispatch.main([MACHINE, key], BytesIO(TASK))
+                self.assertEqual(receipt["state"], "blocked")
+                self.assertIn(FIRST, receipt["message"])
+        self.assertFalse(self.sends)
+        self.assertEqual(dispatch.main([dispatch.RECEIPTS], BytesIO()), before)
+
+    def test_old_unknown_receipt_remains_visible_and_blocks_unmatched_send(self):
+        with closing(sqlite3.connect(self.meta.parent / dispatch.DB)) as db, db:
+            db.execute(dispatch.CREATE)
+            db.execute(dispatch.RESERVE, (FIRST, FIRST, "old-digest", "old-route", dispatch.UNCERTAIN))
+            for number in range(dispatch.HISTORY_LIMIT + 1):
+                key = f"{number:016x}"
+                db.execute(dispatch.RESERVE, (key, key, "other", "legacy-route", dispatch.SENT))
+
+        restored = dispatch.main([dispatch.RECEIPTS], BytesIO())["receipts"]
+        self.assertEqual(len(restored), dispatch.HISTORY_LIMIT + 1)
+        self.assertEqual(restored[-1]["id"], FIRST)
+        self.assertEqual(restored[-1]["state"], dispatch.UNCERTAIN)
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.assertFalse(self.sends)
+        self.assertEqual(dispatch.receipts()["receipts"], restored)

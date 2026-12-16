@@ -504,7 +504,7 @@ The `fm-send.sh` header owns the setting's default and validation contract.
 
 | Outcome | Retry behavior |
 | --- | --- |
-| Unconfirmed SSH transport (exit 255) | Retried identically once. |
+| Unconfirmed SSH transport (exit 255) | One identical retry for ordinary reply-bearing requests (see [Desktop dispatch receipts](#desktop-dispatch-receipts) for desktop sends). |
 | Budget expiry | Not retried, because completion is unknown. |
 
 Either outcome preserves this ordinary reply-bearing request's pending-reply expectation for the record that may have landed.
@@ -513,6 +513,21 @@ If delivery remains unconfirmed, only the exact `FM_PENDING_REPLY_EXISTING_CORR=
 That command preserves the request body and lets the remote enqueue deduplicate onto the same record.
 A plain rerun mints a different correlation and is not idempotent.
 When deduplication finds that the worker already moved the matching record into `handled/`, the resend exits successfully without ringing the doorbell again.
+
+### Desktop dispatch receipts
+
+Firstmate Desktop lists each delivery once, newest first, including every uncertain delivery and the 25 most recent confirmed deliveries.
+**Đã vào hộp thư** confirms inbox delivery only, without confirming that work started.
+For **Chưa xác định**, check the original worker's inbox and progress before retrying because the request may already have arrived.
+Refreshing local receipts cannot resolve remote uncertainty.
+
+Desktop sends only when the selected home's `fm-send.sh` confirms single-attempt support.
+If the check fails after an app upgrade, check the script version in that home and update the home if needed.
+Desktop skips the automatic SSH retry because a replacement endpoint could receive the second attempt.
+While a delivery is uncertain, Desktop blocks resubmission of the same task text in that home unless the worker, route and known endpoint generation still match.
+An allowed retry reuses the original delivery ID.
+A missing original generation blocks that retry even if a generation appears later.
+An uncertain legacy receipt with no worker history (**Chưa rõ máy**) blocks all new desktop sends from that home because the original destination cannot be verified.
 
 ### Swallowed doorbells
 
@@ -625,11 +640,12 @@ A line written before that position was recorded does not match, so the next bre
 ### SSH exit 255 and unavailable homes
 
 An SSH exit status of 255 always means transport failure or unknown remote completion.
-The underlying `fm-on` transport never retries automatically, but `fm-send` retries its correlation-preserving steering-inbox leg exactly once.
+The underlying `fm-on` transport never retries automatically.
+For `fm-send`, see [Retries and safe resends](#retries-and-safe-resends) and [Desktop dispatch receipts](#desktop-dispatch-receipts).
 Semantic callers preserve the route or pending request:
 
 - An operation that is not idempotent requires same-host reconciliation rather than a blind resend.
-- An unconfirmed steer may be retried only through the correlation-preserving command described above.
+- An unconfirmed reply-bearing steer may be retried only through the correlation-preserving command described above.
 
 An unavailable remote home is projected as unknown and is never replaced by a local second mate.
 

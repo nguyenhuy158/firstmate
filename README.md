@@ -36,7 +36,8 @@ For larger fleets, you can opt in to persistent secondmates: second mates that a
 firstmate is not a model, not a harness, not a skill, not an MCP server, and not a CLI.
 firstmate is an agent distro for running a crew of agents.
 An agent distro is a portable directory of instructions, skills, tooling, policies, and state conventions that turns a general-purpose agent into a specialized one.
-There is no app to install: the cloned repo is the distro - `AGENTS.md`, bundled firstmate skills, and helper scripts that any terminal coding agent can follow.
+The desktop app is optional for terminal users.
+The cloned repo is the distro - `AGENTS.md`, bundled firstmate skills, and helper scripts that any terminal coding agent can follow.
 Launching a supported harness inside it for your primary session instantiates your first mate - and makes you the captain.
 
 ## Features
@@ -143,6 +144,10 @@ Pi's `/supervision-model` command pins a cheaper model and a shallower reasoning
 
 > alright merge it
 ```
+
+In the optional Firstmate Desktop app, open **Giao việc** after restarting to see the selected home's dispatch receipts under **Biên nhận gửi**.
+Choose **Đọc lại biên nhận** to reread local receipts without sending anything or contacting workers.
+Check the [desktop retry rules](docs/remote-secondmates.md#desktop-dispatch-receipts) before resending an uncertain request.
 
 ### More backends
 

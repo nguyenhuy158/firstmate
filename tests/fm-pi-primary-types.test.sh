@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # Strict no-emit production-consumer checks against public Pi 1.1.0 and 1.2.0,
 # plus the read guard's real SDK event/abort regression on Linux.
-# Owns temporary npm dependencies and TypeScript 5.9.3; never uses global tsc
-# or FM_PI_PACKAGE_DIR. Compiler-owning lint/CI phases run this check.
 # FM_PI_TYPES_ARTIFACT_DIR optionally retains the verified temporary lockfiles.
 set -eu
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-for tool in node npm; do
+for tool in node pnpm; do
   command -v "$tool" >/dev/null 2>&1 || {
     echo "not ok - Pi extension typecheck prerequisite not found: $tool" >&2
     exit 1
@@ -18,7 +16,13 @@ done
 DEPENDENCY_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/fm-pi-primary-types.XXXXXX")
 trap 'rm -rf "$DEPENDENCY_ROOT"' EXIT
 
-printf 'Pi production-consumer typechecks: npm %s\n' "$(npm --version)"
+readonly REQUIRED_PNPM=10.26.2
+pnpm_version=$(pnpm --version)
+printf 'Pi production-consumer typechecks: pnpm %s\n' "$pnpm_version"
+if [ "$pnpm_version" != "$REQUIRED_PNPM" ]; then
+  echo "Expected pnpm $REQUIRED_PNPM, found $pnpm_version" >&2
+  exit 1
+fi
 result=0
 for version in 1.1.0 1.2.0; do
 TMP_ROOT="$DEPENDENCY_ROOT/sdk-$version"
@@ -48,7 +52,7 @@ const { writeFileSync } = require("node:fs");
 // otherwise let a 1.1.0 matrix silently exercise the latest 1.x agent core.
 const siblings = ["chord", "pi-ai", "pi-mcp", "pi-tui", "pi-codemode", "pi-agent-core", "pi-telemetry"];
 writeFileSync(`${process.argv[2]}/package.json`, JSON.stringify({ type: "module",
-  overrides: Object.fromEntries(siblings.map((name) => [`@earendil-works/${name}`, process.argv[3]])),
+  pnpm: { overrides: Object.fromEntries(siblings.map((name) => [`@earendil-works/${name}`, process.argv[3]])) },
 }));
 JS
 cat > "$TMP_ROOT/tsconfig.json" <<'JSON'
@@ -67,42 +71,42 @@ cat > "$TMP_ROOT/tsconfig.json" <<'JSON'
 }
 JSON
 
-# Pin the directly imported Pi packages together rather than allowing npm's
-# semver ranges to make the older SDK consumer resolve newer sibling types.
-(cd "$TMP_ROOT" && npm install --ignore-scripts --no-audit --no-fund --save-exact \
+(cd "$TMP_ROOT" && pnpm add --ignore-scripts --save-exact \
   "@earendil-works/pi-coding-agent@$version" \
   "@earendil-works/pi-ai@$version" \
   "@earendil-works/pi-tui@$version" \
-  typebox@1.3.27 @types/node@22.19.19 typescript@5.9.3)
+  typebox@1.3.27 @types/node@22.19.19 typescript@5.9.3 yaml@2.8.3)
 
-# Emit real installed versions and npm-verified package integrity before the
-# temporary lock/vendor tree is removed; compiler diagnostics stay in CI logs.
 node - "$TMP_ROOT" "$version" <<'JS'
 const { readFileSync } = require("node:fs");
 const root = process.argv[2];
-const lock = JSON.parse(readFileSync(`${root}/package-lock.json`, "utf8"));
+const { parse } = require(`${root}/node_modules/yaml`);
+const lockfile = "pnpm-lock.yaml";
+const lock = parse(readFileSync(`${root}/${lockfile}`, "utf8"));
+const dependencies = JSON.parse(readFileSync(`${root}/package.json`, "utf8")).dependencies;
 const packages = {};
-for (const [name, expected] of Object.entries(lock.packages[""].dependencies)) {
-  const entry = lock.packages[`node_modules/${name}`];
+for (const [name, expected] of Object.entries(dependencies)) {
+  const entry = lock.packages[`${name}@${expected}`];
+  const pinned = lock.importers["."].dependencies[name];
   const installed = JSON.parse(readFileSync(`${root}/node_modules/${name}/package.json`, "utf8"));
-  if (installed.version !== expected || entry.version !== expected || !entry.integrity) {
+  if (installed.version !== expected || pinned.version.split("(")[0] !== expected || !entry?.resolution?.integrity) {
     throw new Error(`Unexpected package provenance for ${name}`);
   }
-  packages[name] = { version: installed.version, resolved: entry.resolved, integrity: entry.integrity };
+  packages[name] = { version: installed.version, integrity: entry.resolution.integrity };
 }
-for (const [path, entry] of Object.entries(lock.packages)) {
-  if (/node_modules\/@earendil-works\//.test(path) && entry.version !== process.argv[3]) {
-    throw new Error(`Mixed SDK matrix: ${path} resolved ${entry.version}, expected ${process.argv[3]}`);
+const sdkScope = "@earendil-works/";
+for (const id of Object.keys(lock.packages)) {
+  if (id.startsWith(sdkScope) && !id.endsWith(`@${process.argv[3]}`)) {
+    throw new Error(`Mixed SDK matrix: ${id}, expected ${process.argv[3]}`);
   }
 }
 console.log(JSON.stringify({ node: process.version, platform: process.platform, arch: process.arch, packages,
   lifecycleScriptsDisabled: true,
-  packagesWithInstallScripts: Object.entries(lock.packages).filter(([, entry]) => entry.hasInstallScript).map(([path]) => path),
 }));
 JS
 if [ -n "${FM_PI_TYPES_ARTIFACT_DIR:-}" ]; then
   mkdir -p "$FM_PI_TYPES_ARTIFACT_DIR"
-  cp "$TMP_ROOT/package-lock.json" "$FM_PI_TYPES_ARTIFACT_DIR/pi-$version-package-lock.json"
+  cp "$TMP_ROOT/pnpm-lock.yaml" "$FM_PI_TYPES_ARTIFACT_DIR/pi-$version-pnpm-lock.yaml"
 fi
 "$TMP_ROOT/node_modules/.bin/tsc" --version
 if "$TMP_ROOT/node_modules/.bin/tsc" -p "$TMP_ROOT/tsconfig.json"; then
