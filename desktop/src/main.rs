@@ -42,6 +42,7 @@ const EMPTY: &str = "—";
 mod dispatch;
 mod fleet;
 mod menubar;
+mod reviews;
 mod settings;
 mod tasks;
 mod updates;
@@ -202,13 +203,17 @@ enum Page {
     #[default]
     Fleet,
     Dispatch,
+    Park,
+    Health,
     Drills,
     Settings,
     Updates,
 }
-const PAGES: [(Page, &str); 5] = [
+const PAGES: [(Page, &str); 7] = [
     (Page::Fleet, "Tổng quan"),
     (Page::Dispatch, "Giao việc"),
+    (Page::Park, "Park on review"),
+    (Page::Health, "PR Health"),
     (Page::Drills, "Lịch sử diễn tập"),
     (Page::Settings, "Cài đặt"),
     (Page::Updates, "Cập nhật"),
@@ -224,6 +229,8 @@ struct Dashboard {
     dispatch: dispatch::Dispatch,
     timer_started: bool,
     tasks: tasks::TaskView,
+    park: reviews::Panel,
+    health: reviews::Panel,
     settings: settings::Settings,
     updates: updates::Updates,
 }
@@ -397,7 +404,7 @@ impl App for Dashboard {
                 }
                 ui.spacer();
                 if self.receiver.is_some() {
-                    ui.text("Đang cập nhật…").muted();
+                    ui.text("Đang cập nhật máy…").muted();
                 } else if !self.failed {
                     ui.text(format!("Cập nhật {} giây trước", age.as_secs()))
                         .muted()
@@ -410,6 +417,8 @@ impl App for Dashboard {
                     .disabled(self.receiver.is_some())
                     .clicked()
                 {
+                    self.park.invalidate();
+                    self.health.invalidate();
                     self.refresh(ui.waker());
                 }
             });
@@ -429,6 +438,8 @@ impl App for Dashboard {
                         self.dispatch
                             .show(ui, self.settings.home(), &self.data.machines)
                     }
+                    Page::Park => self.park.show(ui, reviews::Kind::Park,self.settings.home(),&self.data.machines),
+                    Page::Health => self.health.show(ui,reviews::Kind::Health,self.settings.home(),&self.data.machines),
                     Page::Drills => self.drills(ui),
                     Page::Settings | Page::Updates if self.dispatch.busy() => {
                         ui.alert("Chờ xác nhận gửi hoặc quay lại Giao việc trước khi đổi cài đặt hay nâng cấp.")
@@ -443,6 +454,8 @@ impl App for Dashboard {
                         {
                             self.receiver = None;
                             self.data = Snapshot::default();
+                            self.park=reviews::Panel::default();
+                            self.health=reviews::Panel::default();
                             self.refresh(ui.waker());
                         }
                     }
@@ -539,10 +552,14 @@ mod tests {
             ..Default::default()
         };
         app.dispatch = dispatch::fixture();
+        app.park = reviews::fixture(reviews::Kind::Park);
+        app.health = reviews::fixture(reviews::Kind::Health);
         let history = app.data.history.as_ref().unwrap();
         assert_eq!(history[0].label(Duration::ZERO), "Hoàn tất");
         assert_eq!(history[1].label(Duration::from_secs(45)), "Hết hạn");
         for (name, page) in [
+            ("park", Page::Park),
+            ("health", Page::Health),
             ("dispatch", Page::Dispatch),
             ("overview", Page::Fleet),
             ("details", Page::Fleet),
