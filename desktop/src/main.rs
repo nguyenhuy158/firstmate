@@ -42,6 +42,7 @@ const EMPTY: &str = "—";
 mod dispatch;
 mod fleet;
 mod menubar;
+mod pr_badges;
 mod reviews;
 mod settings;
 mod tasks;
@@ -229,6 +230,7 @@ struct Dashboard {
     dispatch: dispatch::Dispatch,
     timer_started: bool,
     tasks: tasks::TaskView,
+    badges: pr_badges::Cache,
     park: reviews::Panel,
     health: reviews::Panel,
     settings: settings::Settings,
@@ -417,6 +419,7 @@ impl App for Dashboard {
                     .disabled(self.receiver.is_some())
                     .clicked()
                 {
+                    self.badges.invalidate();
                     self.park.invalidate();
                     self.health.invalidate();
                     self.refresh(ui.waker());
@@ -438,8 +441,8 @@ impl App for Dashboard {
                         self.dispatch
                             .show(ui, self.settings.home(), &self.data.machines)
                     }
-                    Page::Park => self.park.show(ui, reviews::Kind::Park,self.settings.home(),&self.data.machines),
-                    Page::Health => self.health.show(ui,reviews::Kind::Health,self.settings.home(),&self.data.machines),
+                    Page::Park => self.park.show(ui, reviews::Kind::Park,self.settings.home(),&self.data.machines, &mut self.badges),
+                    Page::Health => self.health.show(ui,reviews::Kind::Health,self.settings.home(),&self.data.machines, &mut self.badges),
                     Page::Drills => self.drills(ui),
                     Page::Settings | Page::Updates if self.dispatch.busy() => {
                         ui.alert("Chờ xác nhận gửi hoặc quay lại Giao việc trước khi đổi cài đặt hay nâng cấp.")
@@ -454,6 +457,7 @@ impl App for Dashboard {
                         {
                             self.receiver = None;
                             self.data = Snapshot::default();
+                            self.badges = pr_badges::Cache::default();
                             self.park=reviews::Panel::default();
                             self.health=reviews::Panel::default();
                             self.refresh(ui.waker());
@@ -552,6 +556,7 @@ mod tests {
             ..Default::default()
         };
         app.dispatch = dispatch::fixture();
+        app.badges = pr_badges::fixture();
         app.park = reviews::fixture(reviews::Kind::Park);
         app.health = reviews::fixture(reviews::Kind::Health);
         let history = app.data.history.as_ref().unwrap();
