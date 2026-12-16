@@ -39,7 +39,9 @@ const SHA_WIDTH: i32 = 139;
 const LEASE_WIDTH: i32 = 93;
 const EMPTY: &str = "—";
 
+mod dispatch;
 mod fleet;
+mod menubar;
 mod settings;
 mod tasks;
 mod updates;
@@ -199,12 +201,14 @@ fn machine(ui: &mut Ui<'_>, m: &Machine, tasks: &[tasks::Task]) {
 enum Page {
     #[default]
     Fleet,
+    Dispatch,
     Drills,
     Settings,
     Updates,
 }
-const PAGES: [(Page, &str); 4] = [
+const PAGES: [(Page, &str); 5] = [
     (Page::Fleet, "Tổng quan"),
+    (Page::Dispatch, "Giao việc"),
     (Page::Drills, "Lịch sử diễn tập"),
     (Page::Settings, "Cài đặt"),
     (Page::Updates, "Cập nhật"),
@@ -217,18 +221,20 @@ struct Dashboard {
     updated: Option<Instant>,
     failed: bool,
     page: Page,
+    dispatch: dispatch::Dispatch,
+    timer_started: bool,
     tasks: tasks::TaskView,
     settings: settings::Settings,
     updates: updates::Updates,
 }
 impl Dashboard {
-    fn refresh(&mut self, ui: &Ui<'_>) {
+    fn refresh(&mut self, waker: cpui::Waker) {
         if self.receiver.is_some() {
             return;
         }
         let (send, receive) = mpsc::channel();
         self.receiver = Some(receive);
-        let waker = ui.waker();
+
         let home = self.settings.home();
         thread::spawn(move || {
             let ok = fleet::collect(home, &send, || {
@@ -335,12 +341,45 @@ impl Dashboard {
     }
 }
 impl App for Dashboard {
+    fn update(&mut self, app: &mut cpui::AppControl<'_>) {
+        if !cfg!(target_os = "macos") && app.windows().is_empty() {
+            app.quit();
+            return;
+        }
+        if !self.timer_started {
+            self.timer_started = true;
+            let waker = app.waker();
+            thread::spawn(move || {
+                loop {
+                    thread::sleep(updates::STARTUP);
+                    waker.wake();
+                }
+            });
+        }
+        if menubar::reopen(app.waker()) || app.reopened() {
+            self.page = Page::Fleet;
+            app.open_window(cpui::Window::MAIN, options());
+        }
+        self.poll();
+        self.dispatch.poll();
+        if self.updates.tick(app.waker()) {
+            app.quit();
+            return;
+        }
+        if self.updated.is_none_or(|at| at.elapsed() >= REFRESH) {
+            self.refresh(app.waker());
+        }
+        menubar::sync(&self.data.machines);
+    }
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll();
-        self.updates.tick(ui);
+        if self.updates.tick(ui.waker()) {
+            ui.quit();
+            return;
+        }
         let age = self.updated.map(|t| t.elapsed()).unwrap_or_default();
         if self.updated.is_none() || age >= REFRESH {
-            self.refresh(ui);
+            self.refresh(ui.waker());
         }
         ui.request_repaint_after(AGE_TICK);
         ui.column().fill().p(PAD).gap(SECTION).children(|ui| {
@@ -371,7 +410,7 @@ impl App for Dashboard {
                     .disabled(self.receiver.is_some())
                     .clicked()
                 {
-                    self.refresh(ui);
+                    self.refresh(ui.waker());
                 }
             });
             ui.tabs(&mut self.page, &PAGES).line();
@@ -386,7 +425,16 @@ impl App for Dashboard {
                 .gap(SECTION)
                 .children(|ui| match self.page {
                     Page::Fleet => self.overview(ui),
+                    Page::Dispatch => {
+                        self.dispatch
+                            .show(ui, self.settings.home(), &self.data.machines)
+                    }
                     Page::Drills => self.drills(ui),
+                    Page::Settings | Page::Updates if self.dispatch.busy() => {
+                        ui.alert("Chờ xác nhận gửi hoặc quay lại Giao việc trước khi đổi cài đặt hay nâng cấp.")
+                            .warning();
+                    }
+
                     Page::Updates => self.updates.show(ui),
                     Page::Settings => {
                         if self
@@ -395,7 +443,7 @@ impl App for Dashboard {
                         {
                             self.receiver = None;
                             self.data = Snapshot::default();
-                            self.refresh(ui);
+                            self.refresh(ui.waker());
                         }
                     }
                 });
@@ -403,14 +451,14 @@ impl App for Dashboard {
     }
 }
 
+fn options() -> Options {
+    Options::new(TITLE)
+        .size(WINDOW.0, WINDOW.1)
+        .min_size(MINIMUM.0, MINIMUM.1)
+        .theme(Theme::dark())
+}
 fn main() -> Result<(), cpui::Error> {
-    cpui::run(
-        Options::new(TITLE)
-            .size(WINDOW.0, WINDOW.1)
-            .min_size(MINIMUM.0, MINIMUM.1)
-            .theme(Theme::dark()),
-        Dashboard::default(),
-    )
+    cpui::run(options(), Dashboard::default())
 }
 
 #[cfg(test)]
@@ -490,11 +538,12 @@ mod tests {
             settings: settings::fixture(),
             ..Default::default()
         };
-        app.updates.release = Some(updates::fixture());
+        app.dispatch = dispatch::fixture();
         let history = app.data.history.as_ref().unwrap();
         assert_eq!(history[0].label(Duration::ZERO), "Hoàn tất");
         assert_eq!(history[1].label(Duration::from_secs(45)), "Hết hạn");
         for (name, page) in [
+            ("dispatch", Page::Dispatch),
             ("overview", Page::Fleet),
             ("details", Page::Fleet),
             ("drills", Page::Drills),
