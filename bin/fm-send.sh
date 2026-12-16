@@ -32,9 +32,9 @@
 # failed or lost remote transport) or a decision-close append failed after
 # delivery (the error then carries the exact manual close). The remote enqueue
 # is idempotent: the remote leg deduplicates an exact re-run of the same
-# request onto the existing record (bin/fm-task-inbox-lib.sh), so after a lost
-# transport (ssh exit 255, completion unknown) fm-send retries the same leg
-# once itself. For an ordinary reply-bearing request, a later re-run is
+# request onto the existing record (bin/fm-task-inbox-lib.sh). See Remote
+# secondmate delivery below for the automatic retry policy.
+# For an ordinary reply-bearing request, a later re-run is
 # idempotent only through the printed FM_PENDING_REPLY_EXISTING_CORR=<corr>
 # command: it preserves the same correlation, body, and record, while a plain
 # re-run mints a new correlation and delivers a separate record. An explicit
@@ -134,9 +134,12 @@
 # pending-reply expectation delivered, and closes any --resolve-key
 # decisions), and any real remote failure fails loudly with the remote leg's
 # own stderr attached. Transport loss (ssh exit 255) means completion unknown,
-# so fm-send retries the identical leg once - safe because the remote write
-# deduplicates the same request onto the same record - and a still-lost
-# transport exits nonzero while preserving a reply-bearing marked request's
+# so fm-send retries the identical leg once by default. For --fire-and-forget
+# only, FM_SEND_SINGLE_ATTEMPT=1 suppresses that retry when the caller cannot
+# guarantee endpoint continuity. Run fm-send.sh --supports-single-attempt
+# alone to check support without sending. Expect exit 0 and exactly one line
+# containing fire-and-forget-single-attempt-v1.
+# Unconfirmed transport exits nonzero while preserving a reply-bearing marked request's
 # expectation, since the record may have landed. Its error prints the exact
 # FM_PENDING_REPLY_EXISTING_CORR=<id> resend command that preserves the body
 # and makes a later remote enqueue deduplicate onto that same record. An
@@ -1032,8 +1035,8 @@ else
   if [ "$INBOX_PLANE" = 1 ] && [ "$TARGET_BACKEND" = remote ]; then
     # Remote inbox leg: the message becomes a durable record in the remote
     # home's steering inbox, written idempotently by the host-local leg, then
-    # the remote doorbell rings, best-effort. One identical retry after ssh
-    # 255 is safe by that idempotence; a still-lost transport preserves a
+    # the remote doorbell rings, best-effort. Deduplication alone cannot
+    # guarantee endpoint continuity. A still-lost transport preserves a
     # reply-bearing request's expectation, while fire-and-forget reports the
     # delivery id that must be reused, because the record may have landed.
     # Every transport attempt is bounded by FM_SEND_REMOTE_BUDGET seconds
