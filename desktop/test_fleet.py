@@ -19,6 +19,7 @@ class OwnershipTest(unittest.TestCase):
 
     def test_transfer_requires_expiry_and_checkpoint(self):
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         db.execute(fleet.SCHEMA)
         task = "drill-0123456789abcdef"
         sha = "a" * 40
@@ -43,3 +44,27 @@ class OwnershipTest(unittest.TestCase):
         self.assertFalse(apply(fleet.SAVE, fleet.SHARED, 2))
         with self.assertRaises(ValueError):
             apply(fleet.SAVE, checkpoint="'")
+
+
+class StreamTest(unittest.TestCase):
+    def test_unavailable_d1_and_one_offline_machine(self):
+        machines = [fleet.MINI, fleet.SHARED]
+
+        def probe(machine, *_):
+            return {fleet.hosts.ONLINE: machine != fleet.MINI}
+
+        def collect(home, machine, *_):
+            return [{"id": machine}]
+
+        with (
+            patch.object(fleet.hosts, "discover", return_value=machines),
+            patch.object(fleet.hosts, "inspect_host", side_effect=probe),
+            patch.object(fleet, "query", side_effect=TimeoutError()),
+            patch.object(fleet.tasks, "collect", side_effect=collect),
+        ):
+            events = list(fleet.snapshot_events())
+        self.assertEqual(events[0]["value"], ["main", *machines])
+        self.assertEqual([e["value"] for e in events if e["kind"] == "history"], [None])
+        self.assertEqual(
+            {e["home"] for e in events if e["kind"] == "tasks"}, {"main", fleet.SHARED}
+        )

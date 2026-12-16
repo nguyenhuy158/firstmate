@@ -7,23 +7,25 @@ import re
 import secrets
 import subprocess
 import time
+import sys
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import hosts
+import tasks
 
 HOME = Path(
     os.environ.get("FM_HOME", Path.home() / "Documents" / "firstmate")
 ).resolve()
 BIN = HOME / "bin"
 DATABASE = "firstmate-fleet"
-PRIMARY = "main"
 MINI = "vm-mini"
 SHARED = "vm-techcoop"
-MACHINES = (PRIMARY, MINI, SHARED)
-CAPACITY = "fm-capacity.sh"
-CONTROL = "fm-remote-secondmate-control.sh"
-REMOTE = "fm-on.sh"
+MACHINES = (hosts.PRIMARY, MINI, SHARED)
 SEND = "fm-send.sh"
 READ = "fm-remote-file.sh"
 REPLIES = "state/parent-replies.status"
-SUMMARY = HOME / "state" / "home-summary.json"
 LEASE_SECONDS = 300
 POLL_SECONDS = 12
 REPORT_SECONDS = 160
@@ -32,19 +34,21 @@ HISTORY_LIMIT = 30
 NONCE_BYTES = 8
 VM_PREFIX = "vm-"
 TASK_PREFIX = "drill-"
-ALIVE = "alive"
-VERDICT = "verdict"
-ADMIT = "admit"
 OWNER = "owner"
 GENERATION = "generation"
-HOME_KEY = "home"
-HISTORY_KEY = "history"
 SUMMARY_KEY = "summary"
+HISTORY_KEY = "history"
+REGISTRY_KEY = "registry"
+MACHINE_KEY = "machine"
+TASKS_KEY = "tasks"
+KIND_KEY = "kind"
+VALUE_KEY = "value"
+STREAM_OPTION = "--stream"
+MAX_READERS = 6
+PROBE_TIMEOUT = 16
 D1_SUCCESS = "success"
 D1_RESULTS = "results"
 D1_COMMAND = ("wrangler", "d1", "execute", DATABASE, "--remote", "--json", "--command")
-STATE_COMMAND = "state"
-JSON_FLAG = "--json"
 GET_COMMAND = "get"
 DRILL_OPTION = "--drill"
 FIRSTMATE_REPO = HOME / "projects" / "firstmate"
@@ -71,12 +75,12 @@ TAKE = """UPDATE fleet_drills SET owner='{next_owner}', generation=generation+1,
     AND checkpoint='{sha}' RETURNING *"""
 
 
-def run(*args):
+def run(*args, timeout=COMMAND_TIMEOUT):
     return subprocess.run(
         args,
         cwd=HOME,
         env=dict(os.environ, FM_HOME=str(HOME), CI="true"),
-        timeout=COMMAND_TIMEOUT,
+        timeout=timeout,
         capture_output=True,
         check=True,
         text=True,
@@ -112,27 +116,55 @@ def statement(template, task, owner, generation=1, sha="", next_owner=SHARED):
 
 
 def probe(machine):
-    if machine == PRIMARY:
-        result = run(BIN / CAPACITY, JSON_FLAG)
-    else:
-        if run(BIN / REMOTE, machine, CONTROL, STATE_COMMAND, machine) != ALIVE:
-            return None
-        result = run(BIN / REMOTE, machine, CAPACITY, JSON_FLAG)
-    payload = json.loads(result)
-    if payload[HOME_KEY] != machine:
-        raise ValueError("Home mismatch")
-    return payload
+    result = hosts.inspect_host(machine, run, BIN)
+    return result if result[hosts.ONLINE] else None
+
+
+def read(*args):
+    return run(*args, timeout=PROBE_TIMEOUT)
+
+
+def snapshot_events():
+    machines = [hosts.PRIMARY, *hosts.discover(HOME)]
+    yield {KIND_KEY: REGISTRY_KEY, VALUE_KEY: machines}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_READERS) as pool:
+        pending = {
+            pool.submit(hosts.inspect_host, machine, read, BIN): (MACHINE_KEY, machine)
+            for machine in machines
+        }
+        pending[pool.submit(query, HISTORY)] = (HISTORY_KEY, "")
+        while pending:
+            finished, _ = concurrent.futures.wait(
+                pending, return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for job in finished:
+                kind, machine = pending.pop(job)
+                value = job.result() if job.exception() is None else None
+                yield {KIND_KEY: kind, hosts.HOME: machine, VALUE_KEY: value}
+                if kind == MACHINE_KEY and (
+                    machine == hosts.PRIMARY or (value and value[hosts.ONLINE])
+                ):
+                    pending[pool.submit(tasks.collect, HOME, machine, read, BIN)] = (
+                        TASKS_KEY,
+                        machine,
+                    )
 
 
 def snapshot():
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(MACHINES) + 1) as pool:
-        pending = {machine: pool.submit(probe, machine) for machine in MACHINES}
-        pending[HISTORY_KEY] = pool.submit(query, HISTORY)
-        pending[SUMMARY_KEY] = pool.submit(lambda: json.loads(SUMMARY.read_text()))
-        return {
-            key: job.result() if job.exception() is None else None
-            for key, job in pending.items()
-        }
+    result = {TASKS_KEY: []}
+    for event in snapshot_events():
+        kind, value = event[KIND_KEY], event[VALUE_KEY]
+        if kind == TASKS_KEY:
+            result[kind].extend(value or [])
+        elif kind == MACHINE_KEY:
+            result[event[hosts.HOME]] = value
+        else:
+            result[kind] = value
+    try:
+        result[SUMMARY_KEY] = json.loads(tasks.local_read(HOME, tasks.SUMMARY))
+    except (ValueError, OSError):
+        result[SUMMARY_KEY] = None
+    return result
 
 
 def report(machine, task, expected=None):
@@ -146,7 +178,7 @@ def report(machine, task, expected=None):
     pattern = rf"^done .*CHECK-{nonce} {machine.removeprefix(VM_PREFIX)} ({SHA})\b"
     while time.monotonic() < deadline:
         time.sleep(POLL_SECONDS)
-        reply = run(BIN / REMOTE, machine, READ, GET_COMMAND, REPLIES)
+        reply = run(BIN / hosts.REMOTE, machine, READ, GET_COMMAND, REPLIES)
         match = re.search(pattern, reply, re.MULTILINE)
         if match and (expected is None or match[1] == expected):
             return match[1]
@@ -155,7 +187,7 @@ def report(machine, task, expected=None):
 
 def require_ready(machine):
     data = probe(machine)
-    if not data or not data[VERDICT][ADMIT]:
+    if not data or not data[hosts.VERDICT][hosts.ADMIT]:
         raise RuntimeError(f"{machine} unavailable or at capacity")
 
 
@@ -208,7 +240,12 @@ def drill():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument(DRILL_OPTION, action="store_true")
-    if parser.parse_args().drill:
+    parser.add_argument(STREAM_OPTION, action="store_true")
+    options = parser.parse_args()
+    if options.drill:
         drill()
+    elif options.stream:
+        for event in snapshot_events():
+            print(json.dumps(event), flush=True)
     else:
         print(json.dumps(snapshot()))
