@@ -158,6 +158,8 @@ In the optional Firstmate Desktop app, open **Giao việc** after restarting to 
 Choose **Đọc lại biên nhận** to reread local receipts without sending anything or contacting workers.
 Check the [desktop retry rules](docs/remote-secondmates.md#desktop-dispatch-receipts) before resending an uncertain request.
 
+Open **Dự án** in the same app to view the active home's registered projects (`data/projects.md`), register a new one, or edit an existing entry's description and handoff mode. It never deletes projects.
+
 ### More backends
 
 Setup guides for tmux (the default) and every other supported backend (herdr, zellij, Orca, cmux, Paseo, Rex, T3 Code, tern, hc) are linked in [Documentation](#documentation) below.
