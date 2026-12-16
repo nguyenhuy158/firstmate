@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -141,3 +142,27 @@ class DispatchTests(unittest.TestCase):
             receipt = dispatch.main([replacement, SECOND], BytesIO(TASK))
         self.assertEqual(receipt["state"], "blocked")
         self.assertEqual(len(self.sends), 1)
+
+    def test_generation_change_blocks_retry(self):
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=before\n")
+        self.outcome = subprocess.TimeoutExpired("private", 1)
+        self.assertEqual(self.send(), "uncertain")
+        self.meta.write_text(self.meta.read_text().replace("before", "after"))
+        self.outcome = None
+        self.assertEqual(self.send(), "blocked")
+        self.assertEqual(len(self.sends), 1)
+
+    def test_old_unknown_receipt_remains_visible_and_blocks_unmatched_send(self):
+        with sqlite3.connect(self.meta.parent / dispatch.DB) as db:
+            db.execute(dispatch.CREATE)
+            db.execute(dispatch.RESERVE, (FIRST, FIRST, "old-digest", "old-route", dispatch.UNCERTAIN))
+            for number in range(dispatch.HISTORY_LIMIT + 1):
+                key = f"{number:016x}"
+                db.execute(dispatch.RESERVE, (key, key, "other", "legacy-route", dispatch.SENT))
+
+        restored = dispatch.main([dispatch.RECEIPTS], BytesIO())["receipts"]
+        self.assertEqual(len(restored), dispatch.HISTORY_LIMIT + 1)
+        self.assertEqual(restored[-1]["id"], FIRST)
+        self.assertEqual(restored[-1]["state"], dispatch.UNCERTAIN)
+        self.assertEqual(self.send(SECOND), "blocked")
+        self.assertFalse(self.sends)

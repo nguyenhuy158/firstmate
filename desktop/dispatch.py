@@ -47,23 +47,32 @@ RECEIPTS = "--receipts"
 READ_ONLY = "?mode=ro"
 HISTORY_LIMIT = 25
 CREATE_HISTORY = """CREATE TABLE IF NOT EXISTS dispatch_history
-(delivery TEXT PRIMARY KEY, machine TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL)"""
-SAVE_HISTORY = "INSERT OR IGNORE INTO dispatch_history VALUES (?,?,?,?)"
-PENDING_DESTINATION = """SELECT receipts.route FROM dispatch_history
-JOIN receipts ON receipts.id=dispatch_history.delivery
-WHERE dispatch_history.content=? AND receipts.state=? AND receipts.route<>? LIMIT 1"""
-LEGACY_PENDING = "SELECT 1 FROM receipts WHERE digest=? AND state=? AND route<>? LIMIT 1"
-LIST_HISTORY = """SELECT receipts.id, COALESCE(dispatch_history.machine,''), receipts.state, dispatch_history.created
-FROM receipts LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.id
-WHERE receipts.id=receipts.delivery ORDER BY receipts.rowid DESC LIMIT ?"""
-LEGACY_HISTORY = """SELECT id, '', state, NULL FROM receipts
-WHERE id=delivery ORDER BY rowid DESC LIMIT ?"""
+(delivery TEXT PRIMARY KEY, machine TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL, generation TEXT NOT NULL)"""
+SAVE_HISTORY = "INSERT OR IGNORE INTO dispatch_history VALUES (?,?,?,?,?)"
 CREATE = "CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, delivery TEXT, digest TEXT, route TEXT, state TEXT)"
 BEGIN = "BEGIN IMMEDIATE"
 LOOKUP = """SELECT delivery,digest,route,state FROM receipts
 WHERE id=? OR (digest=? AND state=?) ORDER BY id=? DESC LIMIT 1"""
 RESERVE = "INSERT OR IGNORE INTO receipts VALUES (?,?,?,?,?)"
 CONFIRM = "UPDATE receipts SET state=? WHERE delivery=?"
+PENDING_DESTINATION = """SELECT receipts.delivery FROM dispatch_history
+JOIN receipts ON receipts.id=dispatch_history.delivery
+WHERE dispatch_history.content=? AND receipts.state=?
+AND (receipts.route<>? OR dispatch_history.machine<>? OR dispatch_history.generation<>?) LIMIT 1"""
+LEGACY_PENDING = """SELECT receipts.delivery FROM receipts
+LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.delivery
+WHERE receipts.id=receipts.delivery AND receipts.state=?
+AND dispatch_history.delivery IS NULL AND receipts.delivery<>? LIMIT 1"""
+LIST_HISTORY = """SELECT receipts.id, COALESCE(dispatch_history.machine,''), receipts.state, dispatch_history.created
+FROM receipts LEFT JOIN dispatch_history ON dispatch_history.delivery=receipts.id
+WHERE receipts.id=receipts.delivery
+AND (receipts.state=:pending OR receipts.id IN (
+    SELECT id FROM receipts WHERE id=delivery AND state<>:pending ORDER BY rowid DESC LIMIT :limit
+)) ORDER BY receipts.rowid DESC"""
+LEGACY_HISTORY = """SELECT id, '', state, NULL FROM receipts
+WHERE id=delivery AND (state=:pending OR id IN (
+    SELECT id FROM receipts WHERE id=delivery AND state<>:pending ORDER BY rowid DESC LIMIT :limit
+)) ORDER BY rowid DESC"""
 
 
 def result(state, message):
@@ -108,12 +117,10 @@ def deliver(db, home, machine, request_id, body, address, env):
         db.execute(CREATE)
         db.execute(CREATE_HISTORY)
         db.execute(BEGIN)
-        other_route = db.execute(PENDING_DESTINATION, (content, UNCERTAIN, destination)).fetchone()
-        legacy_route = any(
-            db.execute(LEGACY_PENDING, (fingerprint(other, body), UNCERTAIN, destination)).fetchone()
-            for other in hosts.discover(home)
-        )
-        if other_route or legacy_route:
+        other_route = db.execute(
+            PENDING_DESTINATION, (content, UNCERTAIN, destination, machine, address[-1])
+        ).fetchone()
+        if other_route:
             return result(BLOCKED, "Lệnh trước có thể đã tới máy khác. Kiểm tra trước khi đổi máy.")
         row = db.execute(LOOKUP, (request_id, digest, UNCERTAIN, request_id)).fetchone()
         delivery = request_id
@@ -125,8 +132,14 @@ def deliver(db, home, machine, request_id, body, address, env):
                 )
             if state == SENT:
                 return result(SENT, QUEUED)
+        legacy = db.execute(LEGACY_PENDING, (UNCERTAIN, delivery)).fetchone()
+        if legacy and not row:
+            return result(
+                BLOCKED,
+                f"Chưa đối soát được biên nhận cũ {legacy[0]}. Kiểm tra lệnh cũ trước khi gửi việc mới.",
+            )
         db.execute(RESERVE, (request_id, delivery, digest, destination, UNCERTAIN))
-        db.execute(SAVE_HISTORY, (delivery, machine, content, int(time.time())))
+        db.execute(SAVE_HISTORY, (delivery, machine, content, int(time.time()), address[-1]))
     try:
         subprocess.run(
             [home / BIN / SEND, machine, DELIVERY, delivery, PREFIX + body],
@@ -204,7 +217,7 @@ def receipts():
             if "receipts" not in tables:
                 return {"receipts": [], "error": ""}
             query = LIST_HISTORY if "dispatch_history" in tables else LEGACY_HISTORY
-            records = db.execute(query, (HISTORY_LIMIT,)).fetchall()
+            records = db.execute(query, {"pending": UNCERTAIN, "limit": HISTORY_LIMIT}).fetchall()
     except (OSError, sqlite3.Error):
         return {"receipts": [], "error": "Không đọc được biên nhận gửi."}
     return {
