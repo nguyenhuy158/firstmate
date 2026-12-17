@@ -1,0 +1,11 @@
+== migration: safe entry copied, invalid entry dropped, legacy kept ==
+{"size": 0, "count": 0, "limit": 25165824}
+total 0
+drwx------@ 2 huyntq  wheel  64 Dec 17 08:59 .
+drwx------@ 3 huyntq  wheel  96 Dec 17 08:59 ..
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json
+== idempotent second run ==
+{"size": 0, "count": 0, "limit": 25165824}
+== other data stays out of legacy ~/Library ==
+pr-reader

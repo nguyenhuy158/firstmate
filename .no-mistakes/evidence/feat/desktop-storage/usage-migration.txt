@@ -1,0 +1,32 @@
+== usage, no cache/empty ==
+{"size": 0, "count": 0, "limit": 25165824}
+/tmp/fmlab.jmgA/home/.config/firstmate:
+total 0
+drwx------@ 3 huyntq  wheel  96 Dec 17 08:59 .
+drwx------@ 3 huyntq  wheel  96 Dec 17 08:59 ..
+drwx------@ 3 huyntq  wheel  96 Dec 17 08:59 cache
+
+/tmp/fmlab.jmgA/home/.config/firstmate/cache:
+total 0
+drwx------@ 3 huyntq  wheel  96 Dec 17 08:59 .
+drwx------@ 3 huyntq  wheel  96 Dec 17 08:59 ..
+drwx------@ 2 huyntq  wheel  64 Dec 17 08:59 pr-reader
+== legacy entry migration ==
+Traceback (most recent call last):
+  File "<stdin>", line 4, in <module>
+  File "{run-worktree}/desktop/pr_reader.py", line 188, in store
+    or entry.lstat().st_mtime < data[FETCHED] - RETENTION
+                                ~~~~^^^^^^^^^
+KeyError: 'fetched'
+total 8
+drwx------@ 3 huyntq  wheel  96 Dec 17 08:59 .
+drwxr-xr-x@ 3 huyntq  wheel  96 Dec 17 08:59 ..
+-rw-------@ 1 huyntq  wheel  10 Dec 17 08:59 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881.json
+{"size": 0, "count": 0, "limit": 25165824}
+total 0
+drwx------@ 2 huyntq  wheel  64 Dec 17 08:59 .
+drwx------@ 3 huyntq  wheel  96 Dec 17 08:59 ..
+== symlinked dir unsafe ==
+{"error": "Kh\u00f4ng th\u1ec3 s\u1eed d\u1ee5ng th\u01b0 m\u1ee5c d\u1eef li\u1ec7u Firstmate."}
+== world-readable root unsafe ==
+{"error": "Kh\u00f4ng th\u1ec3 s\u1eed d\u1ee5ng th\u01b0 m\u1ee5c d\u1eef li\u1ec7u Firstmate."}

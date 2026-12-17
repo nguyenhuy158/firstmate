@@ -1,0 +1,25 @@
+== cache: legacy has 1 good, 1 bad-head, 1 expired ==
+{"size": 250, "count": 1, "limit": 25165824}
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json
+legacy-kept:
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.json
+== second run idempotent ==
+{"size": 250, "count": 1, "limit": 25165824}
+== receipts: legacy db with a receipt, FM_HOME private ==
+{"receipts": [], "error": ""}
+-rw-------@ 1 huyntq  wheel  12288 Dec 17 08:59 /tmp/fmlab.mrbZ/home/.config/firstmate/receipts/a805af9d2cfabbb9ed704f7295d405fadad5a21aec922fa4d338c07d507126fc/desktop-dispatch.sqlite3
+== legacy file untouched ==
+req1
+== other home gets separate empty receipts ==
+{"receipts": [], "error": ""}
+{"receipts": [], "error": ""}
+== no receipts anywhere ==
+== data outside ~/.config/firstmate (home dirs) ==
+/tmp/fmlab.mrbZ/home
+/tmp/fmlab.mrbZ/home/.config
+/tmp/fmlab.mrbZ/home/Library
+/tmp/fmlab.mrbZ/home/Library/Caches
+/tmp/fmlab.mrbZ/home/Library/Caches/Firstmate
+req1|d|x|r|sent
