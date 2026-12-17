@@ -27,6 +27,7 @@ READ_SECONDS = 20
 ACTION_SECONDS = 120
 SPAWN_SECONDS = 900
 CAPACITY_EXIT = 75
+LOCK_BUSY_EXIT = os.EX_TEMPFAIL
 PRIVATE_MODE = 0o600
 MAX_TASK_LENGTH = 64
 PARK_CHANGES_LINE = "unclean: changes are requested"
@@ -576,6 +577,9 @@ def main():
                 action.add_argument(option)
     try:
         Followup().execute(parser.parse_args())
+    except BlockingIOError as error:
+        print(f"pr-review-followup busy: {error}", file=sys.stderr)
+        return LOCK_BUSY_EXIT
     except (ValueError, OSError, AttributeError, TypeError, subprocess.SubprocessError) as error:
         print(f"pr-review-followup refused: {error}", file=sys.stderr)
         return 1

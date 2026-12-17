@@ -195,6 +195,9 @@ class FollowupTests(unittest.TestCase):
         self.call("attach", URL, "external-review")
         self.assertEqual(self.row()["phase"], "watching")
 
+    def pending_reads(self):
+        return json.loads((self.home / "state/pr-health.json").read_text())["notifications"]["pending"]
+
     def health_poll(self):
         result = subprocess.run(["bash", str(self.tools / "bin/fm-pr-health.sh"), "poll"],
                                 env=self.env, capture_output=True, text=True, timeout=30)
@@ -212,7 +215,8 @@ class FollowupTests(unittest.TestCase):
         with (self.home / "state/.pr-review-followup.lock").open("a+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             refused = self.health_poll()
-        self.assertIn("observation refused", refused.stdout)
+        self.assertNotIn("observation refused", refused.stdout)
+        self.assertEqual(self.pending_reads(), [URL])
         self.assertEqual(self.row()["head"], HEAD)
         retried = self.health_poll()
         self.assertNotIn("observation refused", retried.stdout)
@@ -222,6 +226,18 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual((self.home / "state/.wake-queue").read_text(), wake)
         self.assertEqual(len(json.loads(self.call("list").stdout)), 1)
         self.assertFalse(self.calls("fm-send.sh"))
+
+    def test_permanent_refusal_is_not_reread_or_rewoken(self):
+        self.health_poll()
+        self.pr["draft"] = True
+        self.pr["head"]["sha"] = NEXT_HEAD
+        self.g["data"]["repository"]["pullRequest"]["headRefOid"] = NEXT_HEAD
+        self.write("pr.json", self.pr)
+        self.write("gql.json", self.g)
+        self.call("observe", URL, str(self.home / "pr.json"), str(self.home / "gql.json"), success=False)
+        refused = self.health_poll()
+        self.assertIn("observation refused", refused.stdout)
+        self.assertEqual(self.pending_reads(), [])
 
     def test_live_owner_and_duplicate_sweeps_steer_once(self):
         self.owner()
