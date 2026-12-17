@@ -38,6 +38,7 @@ GITHUB = re.compile(
 )
 NAME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*")
 LINE = re.compile(r"^- (\S+)(?: \[([^\]]*)\])? - (.*?) \(added (\d{4}-\d{2}-\d{2})\)$")
+OPTION = re.compile(r"\+yolo$|(?:branch|forge|pr)=")
 POLICY = re.compile(
     r"^- (\S+) - .*?scope:\s*([^;]*);\s*projects:\s*([^;]*);", re.MULTILINE
 )
@@ -130,7 +131,12 @@ def records(raw):
         match = LINE.fullmatch(line)
         if match:
             name, options, desc, added = match.groups()
-            mode, *flags = options.split() if options and options.strip() else [GATED]
+            tokens = options.split() if options and options.strip() else [GATED]
+            position = next(
+                (i for i, token in enumerate(tokens) if not OPTION.match(token)), 0
+            )
+            mode = tokens[position]
+            flags = tokens[:position] + tokens[position + 1 :]
             yield (
                 n,
                 dict(

@@ -81,6 +81,26 @@ class ProjectTests(TestCase):
             b"# list\r\n- demo [direct-PR +yolo branch=fm/] - After (added 2025-12-01)\r\n",
         )
 
+    def test_flags_before_mode(self):
+        self.path.mkdir(parents=True)
+        p.command(self.path, p.NEW)
+        p.command(
+            self.path,
+            ["git", "remote", "add", "origin", "https://github.com/example/demo.git"],
+        )
+        self.registry.parent.mkdir()
+        self.registry.write_text(
+            "- demo [+yolo branch=fm/ direct-PR] - Before (added 2025-12-01)\n"
+        )
+        row = p.catalog(self.home)["rows"][0]
+        self.assertEqual(row["mode"], p.DIRECT)
+        self.assertEqual(row["flags"], "+yolo branch=fm/")
+        self.save(p.UPDATE, p.DIRECT, desc="After")
+        self.assertEqual(
+            self.registry.read_text(),
+            "- demo [direct-PR +yolo branch=fm/] - After (added 2025-12-01)\n",
+        )
+
     def test_guard_paths_and_duplicate(self):
         self.save()
         before = self.registry.read_bytes()
