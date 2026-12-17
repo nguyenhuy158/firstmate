@@ -570,6 +570,7 @@ poll() {
   done < "$TMP/urls"
   for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || true; done
   index=0
+  FOLLOWUP_LOCK_BUSY_EXIT=75
   while IFS= read -r url; do
     index=$((index + 1))
     read_dir="$TMP/read-$index"
@@ -582,6 +583,16 @@ poll() {
     step=$(cat "$TMP/step.json")
     [ "$step" != null ] || { printf '%s\n' "$url" >> "$TMP/unsettled"; continue; }
     jq -r '.lines[]' "$TMP/step.json"
+    if [ -f "$CONFIG/pr-review-followup.json" ]; then
+      observe_status=0
+      FM_CONFIG_OVERRIDE="$CONFIG" python3 "$SCRIPT_DIR/fm-pr-followup.py" observe "$url" \
+        "$read_dir/rest.json" "$read_dir/gql.json" || observe_status=$?
+      if [ "$observe_status" -eq "$FOLLOWUP_LOCK_BUSY_EXIT" ]; then
+        printf '%s\n' "$url" >> "$TMP/unsettled"
+      elif [ "$observe_status" -ne 0 ]; then
+        printf 'pr-review-followup: %s observation refused; inspect policy or forge evidence\n' "$url"
+      fi
+    fi
     if [ "$(jq -r '.mergeable == null' "$read_dir/rest.json")" = true ] \
       || [ "$(jq -r '.retry // false' "$TMP/step.json")" = true ]; then
       printf '%s\n' "$url" >> "$TMP/unsettled"
