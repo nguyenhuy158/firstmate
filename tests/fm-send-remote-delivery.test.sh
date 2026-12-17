@@ -419,8 +419,68 @@ test_remote_single_attempt_stops_after_transport_loss() {
   pass "fm-send remote: single attempt leaves transport loss unconfirmed"
 }
 
+test_remote_receipt_route_and_missing_home() {
+  local dir fb ssh_log home rhome receipt inbox marker
+  local -a query
+  dir="$TMP_ROOT/receipt"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"
+  rhome="$dir/retired"
+  home=$(setup_remote_parent_home receipt "$rhome")
+  query=(rsm fm-remote-secondmate-receipt.sh rsm 0123456789abcdef)
+  send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route old-mac /remote/root "$rhome" "${query[@]}" &&
+    fail "receipt accepted a replacement host"
+  send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route remote-mac /old/root "$rhome" "${query[@]}" &&
+    fail "receipt accepted a replacement root"
+  send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route remote-mac /remote/root /old/home "${query[@]}" &&
+    fail "receipt accepted a replacement home"
+  [ ! -e "$ssh_log.count" ] || fail "stale receipt route reached SSH"
+  send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route remote-mac /remote/root "$rhome" "${query[@]}" &&
+    fail "receipt accepted a retired home"
+  [ "$(cat "$ssh_log.count")" = 1 ] || fail "matching route did not reach SSH exactly once"
+  [ ! -e "$rhome" ] || fail "receipt recreated a retired home"
+  mkdir -p "$dir/legacy/bin"
+  cat > "$dir/legacy/bin/fm-remote-secondmate-control.sh" <<'LEGACY_CONTROL'
+#!/usr/bin/env bash
+mkdir -p "$FM_HOME/state"
+exit 2
+LEGACY_CONTROL
+  chmod +x "$dir/legacy/bin/fm-remote-secondmate-control.sh"
+  send_env "$fb" "$home" "$ssh_log" FM_REMOTE_CODE_ROOT="$dir/legacy" \
+    "$ROOT/bin/fm-on.sh" --expect-route remote-mac /remote/root "$rhome" "${query[@]}" &&
+    fail "legacy receiver accepted a receipt query"
+  [ "$(cat "$ssh_log.count")" = 2 ] || fail "legacy receipt lookup did not reach SSH once"
+  [ ! -e "$rhome" ] || fail "legacy receiver recreated a retired home"
+  mkdir -p "$rhome/bin"
+  printf 'rsm\n' > "$rhome/.fm-secondmate-home"
+  : > "$rhome/AGENTS.md"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" --expect-route remote-mac /remote/root "$rhome" "${query[@]}")
+  [ "$receipt" = unknown ] || fail "missing inbox should give an unknown receipt"
+  [ ! -e "$rhome/state" ] || fail "receipt created missing state"
+  inbox="$rhome/state/parent-route/rsm.inbox"
+  mkdir -p "$inbox/handled"
+  marker="${FM_FROMFIRST_MARK}delivery=0123456789abcdef private"
+  printf '%s\n' delivery=fire-and-forget -- "$marker" > "$dir/outside"
+  ln -s "$dir/outside" "$inbox/1.msg"
+  printf '%s\n' delivery=fire-and-forget -- other "$marker" > "$inbox/2.msg"
+  printf '%s\n' schema=fm-task-inbox.v1 -- "$marker" delivery=fire-and-forget > "$inbox/handled/3.msg"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" "${query[@]}")
+  [ "$receipt" = unknown ] || fail "receipt matched a symlink, body mention or misplaced header"
+  cp "$dir/outside" "$inbox/handled/4.msg" || fail "cannot seed handled receipt"
+  chmod 000 "$inbox/handled/4.msg" || fail "cannot restrict handled receipt"
+  if [ ! -r "$inbox/handled/4.msg" ]; then
+    if send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" "${query[@]}" >"$dir/result" 2>"$dir/error"; then
+      fail "unreadable receipt returned a successful lookup"
+    fi
+    [ ! -s "$dir/result" ] || fail "unreadable receipt emitted a delivery state"
+  fi
+  rm "$inbox/handled/4.msg" || fail "cannot remove fixture receipt"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" "$ROOT/bin/fm-on.sh" "${query[@]}") || fail "missing receipt failed lookup"
+  [ "$receipt" = unknown ] || fail "missing receipt should be unknown"
+  pass "remote receipts require the original route and leave missing directories absent"
+}
+
 test_remote_fire_and_forget_never_arms_reply_recovery() {
-  local dir fb ssh_log home rhome rc count delivery action
+  local dir fb ssh_log home rhome rc count delivery action receipt record
   dir="$TMP_ROOT/remote-fire-and-forget"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
   rhome=$(setup_remote_secondmate_home remote-fire-and-forget)
@@ -449,6 +509,18 @@ test_remote_fire_and_forget_never_arms_reply_recovery() {
   [ "$count" = 1 ] || fail "the same fire-and-forget delivery id created a duplicate remote record"
   grep -F "delivery=$delivery" "$(remote_inbox_records "$rhome" | head -1)" >/dev/null \
     || fail "the remote record omitted its fire-and-forget delivery identity"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" \
+    "$ROOT/bin/fm-on.sh" rsm fm-remote-secondmate-receipt.sh rsm "$delivery")
+  [ "$receipt" = mailbox ] || fail "receipt did not identify the exact pending delivery"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" \
+    "$ROOT/bin/fm-on.sh" rsm fm-remote-secondmate-receipt.sh rsm ffffffffffffffff)
+  [ "$receipt" = unknown ] || fail "receipt returned a different delivery as pending"
+  record=$(remote_inbox_records "$rhome" | head -1)
+  mkdir -p "${record%/*}/handled"
+  mv "$record" "${record%/*}/handled/"
+  receipt=$(send_env "$fb" "$home" "$ssh_log" \
+    "$ROOT/bin/fm-on.sh" rsm fm-remote-secondmate-receipt.sh rsm "$delivery")
+  [ "$receipt" = acknowledged ] || fail "receipt did not identify the acknowledged delivery"
   pass "fm-send remote: fire-and-forget delivery is idempotent without reply recovery"
 }
 
@@ -840,6 +912,7 @@ test_remote_steer_lands_in_remote_inbox
 test_remote_rerun_is_idempotent
 test_remote_retry_failure_preserves_ambiguous_expectation
 test_remote_single_attempt_stops_after_transport_loss
+test_remote_receipt_route_and_missing_home
 test_remote_fire_and_forget_never_arms_reply_recovery
 test_remote_send_revalidates_after_retirement_lock
 test_remote_send_revalidates_parent_route_after_retirement_lock

@@ -73,6 +73,9 @@ class DispatchTests(unittest.TestCase):
         dispatch.maintenance.change(self.home, MACHINE, "pause")
         self.assertEqual(self.send(), dispatch.HELD)
         self.assertEqual(resume(), dispatch.HELD)
+        with patch.object(dispatch.subprocess, "run") as probe:
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.UNAVAILABLE)
+            probe.assert_not_called()
         self.assertEqual(dispatch.receipts()["receipts"], [
             {"id": FIRST, "machine": MACHINE, "state": "held"}
         ])
@@ -86,6 +89,10 @@ class DispatchTests(unittest.TestCase):
         self.assertFalse(self.sends)
         self.capacity = CAPACITY
         self.assertEqual(resume(), dispatch.SENT)
+        with patch.object(dispatch.subprocess, "run", return_value=Mock(stdout="acknowledged\n")) as probe:
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.ACKNOWLEDGED)
+            probe.assert_called_once()
+            self.assertEqual(probe.call_args.args[0][-1], FIRST)
         self.assertEqual(resume(), dispatch.BLOCKED)
         self.assertEqual(len(self.sends), 1)
         self.assertEqual(self.sends[0][0][-2:], [FIRST, dispatch.PREFIX + TASK.decode()])
@@ -295,3 +302,77 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.send(SECOND), "blocked")
         self.assertFalse(self.sends)
         self.assertEqual(dispatch.receipts()["receipts"], restored)
+
+    def test_remote_receipt_uses_saved_route_without_sending(self):
+        self.assertEqual(self.send(), dispatch.SENT)
+        database = dispatch.receipt_database(self.home)
+        before = database.read_bytes()
+        with patch.object(dispatch.subprocess, "run", return_value=Mock(stdout="acknowledged\n")) as run:
+            reply = dispatch.main([dispatch.CHECK_RECEIPT, FIRST], BytesIO())
+        self.assertEqual(reply, {"state": dispatch.ACKNOWLEDGED})
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        self.assertEqual(command, [self.home / "bin/fm-on.sh", "--expect-route",
+                                   "mini", "/repo", "/mate", MACHINE,
+                                   "fm-remote-secondmate-receipt.sh", MACHINE, FIRST])
+        self.assertEqual(database.read_bytes(), before)
+        self.assertFalse((self.meta.parent / dispatch.DB).exists())
+
+    def test_remote_receipt_rejects_changed_route_and_untrusted_output(self):
+        self.assertEqual(self.send(), dispatch.SENT)
+        with patch.object(dispatch.subprocess, "run", return_value=Mock(stdout="token=private")):
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.UNAVAILABLE)
+        with patch.object(dispatch.subprocess, "run", side_effect=subprocess.TimeoutExpired("private", 1)):
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.UNAVAILABLE)
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=replacement\n")
+        with patch.object(dispatch.subprocess, "run") as run:
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.UNAVAILABLE)
+            run.assert_not_called()
+
+    def test_lost_reply_disconnect_and_maintenance_keep_one_execution(self):
+        mailbox = set()
+        lose_reply = [True]
+        online = [True]
+        other = "vm-techcoop"
+        registry = self.home / dispatch.hosts.REGISTRY
+        registry.write_text(
+            registry.read_text()
+            + f"- {other} - Build (host: techcoop; root: /repo; home: /mate; scope: build; projects: ; added 2026-12-16)\n"
+        )
+        (self.meta.parent / f"{other}.meta").write_text(self.meta.read_text().replace("mini", "techcoop"))
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
+
+        def run(args, **kwargs):
+            if args[0].name == "fm-send.sh" and args[1] != "--supports-single-attempt":
+                mailbox.add((args[1], args[3]))
+                if lose_reply[0]:
+                    raise subprocess.TimeoutExpired("fm-send", 1)
+                return Mock(stdout="")
+            if args[0].name == "fm-send.sh":
+                return self.probe(args, **kwargs)
+            if not online[0]:
+                raise subprocess.CalledProcessError(255, "ssh")
+            return Mock(stdout="alive" if args[-1] in (MACHINE, other) else self.capacity)
+
+        def send(key, machine=MACHINE, body=TASK):
+            with patch.object(dispatch.subprocess, "run", side_effect=run):
+                return dispatch.main([machine, key], BytesIO(body))["state"]
+
+        self.assertEqual(send(FIRST), dispatch.UNCERTAIN)
+        self.assertEqual(mailbox, {(MACHINE, FIRST)})
+
+        online[0] = False
+        self.assertEqual(send(FIRST), dispatch.BLOCKED)
+        self.assertEqual(send(SECOND, other), dispatch.BLOCKED)
+        online[0] = True
+        self.capacity = json.dumps({"home": MACHINE, "verdict": {"admit": False}})
+        self.assertEqual(send(FIRST), dispatch.BLOCKED)
+        self.capacity = CAPACITY.replace(MACHINE, other)
+        self.assertEqual(send(SECOND, other), dispatch.BLOCKED)
+        self.assertEqual(mailbox, {(MACHINE, FIRST)})
+
+        self.capacity = CAPACITY
+        lose_reply[0] = False
+        self.assertEqual(send(SECOND), dispatch.SENT)
+        self.assertEqual(send(FIRST), dispatch.SENT)
+        self.assertEqual(mailbox, {(MACHINE, FIRST)})

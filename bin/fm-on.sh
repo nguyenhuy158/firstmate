@@ -2,7 +2,7 @@
 # Execute one tracked Firstmate command in a configured remote secondmate home.
 #
 # Usage:
-#   fm-on.sh [--stdin] <secondmate-id|unambiguous-ssh-alias> <fm-command> [args...]
+#   fm-on.sh [--expect-route <ssh-alias> <code-root> <remote-home>] [--stdin] <secondmate-id|unambiguous-ssh-alias> <fm-command> [args...]
 #
 # Routes come only from remote records in data/secondmates.md. A record names an
 # SSH config alias, remote Firstmate code root, and remote FM_HOME. A host alias
@@ -56,6 +56,16 @@ encode_base64() {
   base64 | tr -d '\n'
 }
 
+EXPECT_ROUTE_FLAG=--expect-route
+ROUTE_PINNED=0
+if [ "${1:-}" = "$EXPECT_ROUTE_FLAG" ]; then
+  [ "$#" -ge 4 ] || usage
+  EXPECTED_HOST=$2
+  EXPECTED_ROOT=$3
+  EXPECTED_HOME=$4
+  ROUTE_PINNED=1
+  shift 4
+fi
 STDIN_MODE=closed
 if [ "${1:-}" = --stdin ]; then
   STDIN_MODE=caller
@@ -104,6 +114,11 @@ for configured_path in "$ROOT" "$HOME_PATH"; do
   case "/$configured_path/" in */../*|*/./*) die "configured remote root or home contains traversal components" ;; esac
   case "$configured_path" in *'//'*) die "configured remote root or home contains an empty path component" ;; esac
 done
+
+if [ "$ROUTE_PINNED" -eq 1 ]; then
+  [ "$HOST" = "$EXPECTED_HOST" ] && [ "$ROOT" = "$EXPECTED_ROOT" ] && [ "$HOME_PATH" = "$EXPECTED_HOME" ] \
+    || die "remote route changed for '$ROUTE'"
+fi
 
 ROOT_B64=$(printf '%s' "$ROOT" | encode_base64)
 HOME_B64=$(printf '%s' "$HOME_PATH" | encode_base64)

@@ -13,6 +13,7 @@ use std::{
 const RESUME: &str = "--resume";
 const SCRIPT: &str = "dispatch.py";
 const RECEIPTS_ARG: &str = "--receipts";
+const CHECK_RECEIPT_ARG: &str = "--check-receipt";
 const RANDOM: &str = "/dev/urandom";
 const HOME: &str = "FM_HOME";
 const INPUT_ROWS: u32 = 6;
@@ -35,7 +36,7 @@ struct Receipt {
     message: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 struct HistoryEntry {
     id: String,
     machine: String,
@@ -62,6 +63,44 @@ fn read_history(home: PathBuf) -> History {
         error: "Không đọc được biên nhận gửi.".into(),
         ..History::default()
     })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RemoteReceipt {
+    Mailbox,
+    Acknowledged,
+    Unknown,
+    Unavailable,
+}
+
+impl RemoteReceipt {
+    fn label(&self) -> &str {
+        match self {
+            Self::Mailbox => "VM xác nhận đã vào hộp thư",
+            Self::Acknowledged => "Secondmate đã xác nhận đọc",
+            Self::Unknown => "VM chưa thấy biên nhận",
+            Self::Unavailable => "Chưa kiểm tra được biên nhận trên VM",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RemoteReply {
+    state: RemoteReceipt,
+}
+
+fn read_remote_receipt(home: PathBuf, id: &str) -> RemoteReceipt {
+    python(SCRIPT)
+        .env(HOME, home)
+        .args([CHECK_RECEIPT_ARG, id])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice::<RemoteReply>(&output.stdout).ok())
+        .map_or(RemoteReceipt::Unavailable, |reply| reply.state)
 }
 
 fn request_id() -> std::io::Result<String> {
@@ -94,6 +133,11 @@ fn ready(machine: &Machine) -> bool {
         && machine.verdict.admit
 }
 
+enum RemoteCheck {
+    Pending(Receiver<RemoteReceipt>),
+    Ready(RemoteReceipt),
+}
+
 #[derive(Default)]
 pub struct Dispatch {
     worker: String,
@@ -105,6 +149,7 @@ pub struct Dispatch {
     history_pending: Option<Receiver<History>>,
     history: History,
     refresh_history: bool,
+    remote: Option<(HistoryEntry, RemoteCheck)>,
 }
 
 impl Dispatch {
@@ -116,9 +161,23 @@ impl Dispatch {
                 .is_some_and(|r| r.state == State::Uncertain)
     }
     pub fn poll(&mut self) {
+        if let Some((_, check)) = &mut self.remote
+            && let RemoteCheck::Pending(rx) = check
+        {
+            match rx.try_recv() {
+                Ok(reply) => *check = RemoteCheck::Ready(reply),
+                Err(TryRecvError::Disconnected) => self.remote = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         if let Some(history) = &self.history_pending {
             match history.try_recv() {
                 Ok(updated) => {
+                    if let Some((entry, _)) = &self.remote
+                        && !updated.receipts.contains(entry)
+                    {
+                        self.remote = None;
+                    }
                     self.history = updated;
                     self.history_pending = None;
                 }
@@ -149,6 +208,21 @@ impl Dispatch {
         self.receipt = Some(result);
         self.refresh_history = true;
     }
+    fn sending_to(&self, machine: &str) -> bool {
+        self.pending.is_some() && self.worker == machine
+    }
+
+    fn begin_send(&mut self, id: String, rx: Receiver<Option<Receipt>>) {
+        self.id = Some(id);
+        self.pending = Some(rx);
+        self.receipt = None;
+        if let Some((entry, _)) = &self.remote
+            && self.sending_to(&entry.machine)
+        {
+            self.remote = None;
+        }
+    }
+
     fn send(&mut self, ui: &Ui<'_>, home: PathBuf) {
         if self.pending.is_some() {
             return;
@@ -160,13 +234,11 @@ impl Dispatch {
             });
             return;
         };
-        self.id = Some(id.clone());
         let body = self.body.trim().to_owned();
         let worker = self.worker.clone();
         let waker = ui.waker();
         let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
-        self.receipt = None;
+        self.begin_send(id.clone(), rx);
         thread::spawn(move || {
             let result = submit(home, worker, id, body);
             let _ = tx.send(result);
@@ -188,10 +260,12 @@ impl Dispatch {
     fn show_history(&mut self, ui: &mut Ui<'_>, home: &Path) {
         if self.history_home.as_deref() != Some(home) {
             self.history = History::default();
+            self.remote = None;
             self.load_history(ui, home.to_path_buf());
         } else if self.refresh_history && self.history_pending.is_none() {
             self.load_history(ui, home.to_path_buf());
         }
+        let mut check = None;
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().w_fill().items_center().gap(GAP).children(|ui| {
                 ui.text("Biên nhận gửi")
@@ -217,7 +291,9 @@ impl Dispatch {
                 ui.text(status).muted();
             }
             let mut resume = None;
+            let checking = matches!(self.remote, Some((_, RemoteCheck::Pending(_))));
             for receipt in &self.history.receipts {
+                let sending = self.sending_to(&receipt.machine);
                 ui.row().w_fill().items_center().gap(SMALL).children(|ui| {
                     ui.text(&receipt.id).selectable();
                     ui.text(if receipt.machine.is_empty() {
@@ -246,6 +322,22 @@ impl Dispatch {
                             ui.badge("Bị chặn").warning();
                         }
                     }
+                    if receipt.state != State::Held
+                        && !receipt.machine.is_empty()
+                        && ui
+                            .button("Kiểm tra VM")
+                            .small()
+                            .outline()
+                            .disabled(checking || sending)
+                            .clicked()
+                    {
+                        check = Some(receipt.clone());
+                    }
+                    if let Some((entry, RemoteCheck::Ready(remote))) = &self.remote
+                        && entry == receipt
+                    {
+                        ui.text(remote.label()).text_sm();
+                    }
                 });
             }
             if let Some((worker, id)) = resume {
@@ -254,6 +346,18 @@ impl Dispatch {
                 self.send(ui, home.to_path_buf());
             }
         });
+        if let Some(entry) = check {
+            let id = entry.id.clone();
+            let (send, receive) = mpsc::channel();
+            let waker = ui.waker();
+            let home = home.to_path_buf();
+            self.remote = Some((entry, RemoteCheck::Pending(receive)));
+            thread::spawn(move || {
+                let receipt = read_remote_receipt(home, &id);
+                let _ = send.send(receipt);
+                waker.wake();
+            });
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui<'_>, home: PathBuf, machines: &[Machine]) {
@@ -411,4 +515,54 @@ fn retry_preserves_original_request_and_receipt_clears_body() {
     assert!(!d.busy());
     assert!(d.body.is_empty());
     assert!(d.id.is_none());
+}
+
+#[test]
+fn history_change_discards_completed_and_pending_checks() {
+    for completed in [false, true] {
+        let mut dispatch = fixture();
+        let mut entry = dispatch.history.receipts[1].clone();
+        let (reply, pending) = mpsc::channel();
+        dispatch.remote = Some((entry.clone(), RemoteCheck::Pending(pending)));
+        if completed {
+            assert!(reply.send(RemoteReceipt::Unknown).is_ok());
+            dispatch.poll();
+            assert!(matches!(dispatch.remote, Some((_, RemoteCheck::Ready(_)))));
+        }
+        entry.state = State::Sent;
+        let (history, refresh) = mpsc::channel();
+        dispatch.history_pending = Some(refresh);
+        let updated = History {
+            receipts: vec![entry],
+            ..History::default()
+        };
+        assert!(history.send(updated).is_ok());
+        dispatch.poll();
+        assert!(dispatch.remote.is_none());
+        assert!(reply.send(RemoteReceipt::Unknown).is_err());
+    }
+}
+
+#[test]
+fn reopened_retry_invalidates_checks_until_send_finishes() {
+    for completed in [false, true] {
+        let mut dispatch = fixture();
+        let entry = dispatch.history.receipts[1].clone();
+        dispatch.worker = entry.machine.clone();
+        let (reply, pending) = mpsc::channel();
+        dispatch.remote = Some((entry.clone(), RemoteCheck::Pending(pending)));
+        if completed {
+            assert!(reply.send(RemoteReceipt::Unknown).is_ok());
+            dispatch.poll();
+        }
+        let (sender, receiver) = mpsc::channel();
+        dispatch.begin_send("1111111111111111".into(), receiver);
+        assert!(dispatch.sending_to(&entry.machine));
+        assert!(!dispatch.sending_to("vm-mini"));
+        assert!(reply.send(RemoteReceipt::Unknown).is_err());
+        assert!(sender.send(None).is_ok());
+        dispatch.poll();
+        assert!(!dispatch.sending_to(&entry.machine));
+        assert!(dispatch.remote.is_none());
+    }
 }
