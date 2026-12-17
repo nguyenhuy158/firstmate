@@ -63,7 +63,7 @@ class TaskTest(unittest.TestCase):
         self.assertEqual(row["updated"], "2023-11-14 22:15 UTC")
         self.assertEqual(
             [stamp for _, stamp in row["timeline"]],
-            [1700000030, 1700000050, 1700000100],
+            [1700000100, 1700000050, 1700000030],
         )
 
     def test_states_details_and_sanitized_log(self):

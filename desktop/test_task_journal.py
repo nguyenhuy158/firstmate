@@ -99,6 +99,13 @@ class JournalTest(unittest.TestCase):
         shown = [e for e in self.read(900)["events"] if e["id"] == "search"]
         self.assertEqual([e["attempt"] for e in shown], [2])
 
+    def test_clock_skew_between_milestones_never_implies_wait(self):
+        events = [(t.ASSIGNED, 200), (t.RECEIVED, 100)]
+        report = self.read(400, task(400, state=t.QUEUED, events=events))
+        self.assertTrue(all(e["duration"] is None for e in report["events"]))
+        self.assertTrue(all(not e["measured"] for e in report["events"]))
+        self.assertEqual(report["cards"][0]["alert"], "")
+
     def test_missing_or_skewed_stamps_never_imply_duration(self):
         events = [(t.WORKING, 100), (t.DONE, 80)]
         report = self.read(105, task(105, state=t.DONE, events=events))

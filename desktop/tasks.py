@@ -146,7 +146,14 @@ def timeline(home, task, row, local):
             stamp = STAMP.search(event[0])
             epoch = int(stamp[1]) if stamp else 0
             events.append((event[1], epoch if timestamp(epoch) else 0))
-    return sorted(dict.fromkeys(events), key=lambda item: item[1])[-HISTORY_LIMIT:]
+    return list(dict.fromkeys(events))[-HISTORY_LIMIT:]
+
+
+def latest(events):
+    if not events:
+        return "", 0
+    _, newest = max(enumerate(events), key=lambda item: (item[1][1], item[0]))
+    return newest
 
 
 def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[dict]:
@@ -225,7 +232,7 @@ def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[di
         else:
             url = ""
         events = timeline(home, task, row, local)
-        event, last = events[-1] if events else ("", 0)
+        event, last = latest(events)
         updated = timestamp(last)
         worker = row.get(WORKER) or meta.get(ENDPOINT) or task
         if (

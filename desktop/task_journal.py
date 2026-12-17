@@ -75,8 +75,10 @@ LOAD = "SELECT task,snapshot FROM current"
 REMOVE = "DELETE FROM current WHERE task=?"
 SAVE = "INSERT OR REPLACE INTO current VALUES (?,?)"
 ADD = "INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?)"
-READ = "SELECT rowid, * FROM events ORDER BY task,stamp,rowid"
 RECENT = "SELECT rowid FROM events ORDER BY rowid DESC LIMIT ?"
+READ = """SELECT rowid, * FROM events
+WHERE task IN (SELECT task FROM events WHERE rowid IN (SELECT rowid FROM events ORDER BY rowid DESC LIMIT ?))
+ORDER BY task,stamp,rowid"""
 
 
 @dataclass
@@ -263,7 +265,7 @@ def history(db):
     attempt = 0
     shown = {row[0] for row in db.execute(RECENT, (HISTORY_LIMIT,))}
     for row_id, task, machine, worker, project, pr, verb, stamp, measured in db.execute(
-        READ
+        READ, (HISTORY_LIMIT,)
     ):
         if not last or task != last[t.ID]:
             attempt = 1
