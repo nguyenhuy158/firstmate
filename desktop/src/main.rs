@@ -45,6 +45,7 @@ mod menubar;
 mod pr_badges;
 mod pr_merge;
 mod pr_reader;
+mod projects;
 mod reviews;
 mod settings;
 mod tasks;
@@ -205,6 +206,7 @@ fn machine(ui: &mut Ui<'_>, m: &Machine, tasks: &[tasks::Task]) {
 enum Page {
     #[default]
     Fleet,
+    Projects,
     Dispatch,
     Park,
     Health,
@@ -212,8 +214,9 @@ enum Page {
     Settings,
     Updates,
 }
-const PAGES: [(Page, &str); 7] = [
+const PAGES: [(Page, &str); 8] = [
     (Page::Fleet, "Tổng quan"),
+    (Page::Projects, "Dự án"),
     (Page::Dispatch, "Giao việc"),
     (Page::Park, "Park on review"),
     (Page::Health, "PR Health"),
@@ -233,6 +236,7 @@ struct Dashboard {
     timer_started: bool,
     tasks: tasks::TaskView,
     badges: pr_badges::Cache,
+    projects: projects::Projects,
     park: reviews::Panel,
     health: reviews::Panel,
     settings: settings::Settings,
@@ -373,6 +377,7 @@ impl App for Dashboard {
         }
         self.poll();
         self.dispatch.poll();
+        self.projects.poll();
         if self.updates.tick(app.waker()) {
             app.quit();
             return;
@@ -421,6 +426,7 @@ impl App for Dashboard {
                     .disabled(self.receiver.is_some())
                     .clicked()
                 {
+                    self.projects.refresh();
                     self.badges.invalidate();
                     self.park.invalidate();
                     self.health.invalidate();
@@ -443,6 +449,10 @@ impl App for Dashboard {
                 .gap(SECTION)
                 .children(|ui| match self.page {
                     Page::Fleet => self.overview(ui),
+                    Page::Projects => self.projects.show(ui,self.settings.home()),
+                    Page::Settings | Page::Updates | Page::Dispatch if self.projects.busy() => {
+                        ui.alert("Chờ lưu dự án trước khi chuyển thao tác.").warning();
+                    }
                     Page::Dispatch => {
                         self.dispatch
                             .show(ui, self.settings.home(), &self.data.machines)
@@ -463,6 +473,7 @@ impl App for Dashboard {
                         {
                             self.receiver = None;
                             self.data = Snapshot::default();
+                            self.projects = projects::Projects::default();
                             self.badges = pr_badges::Cache::default();
                             self.park=reviews::Panel::default();
                             self.health=reviews::Panel::default();
@@ -575,6 +586,8 @@ mod tests {
             ("pr-merge", Page::Health),
             ("pr-diff", Page::Health),
             ("pr-split", Page::Health),
+            ("projects", Page::Projects),
+            ("project-add", Page::Projects),
             ("dispatch", Page::Dispatch),
             ("overview", Page::Fleet),
             ("details", Page::Fleet),
@@ -589,6 +602,9 @@ mod tests {
             }
             if name == "pr-merge" {
                 app.health.reader = pr_reader::merge_fixture();
+            }
+            if page == Page::Projects {
+                app.projects = projects::fixture(name == "project-add");
             }
             if name == "details" {
                 app.tasks = tasks::TaskView::fixture();
