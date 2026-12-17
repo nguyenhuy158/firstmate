@@ -1056,6 +1056,7 @@ The worker uses the existing PR branch and the supervisor arms its ordinary merg
 
 `bin/fm-pr-followup.py` owns the atomic `state/pr-review-followup.json` record under its advisory lock: entries retain URL, observed head, branch, base, phase, owner, blocker reason and per-head request reservations and delivery receipts.
 The command-line help owns arguments for observing, listing, authorizing a scoped intake, routing, dispatching through `fm-spawn.sh`, attaching, reserving a request, recording its receipt, verifying completion and recording a blocker.
+An observation that finds the record lock busy exits with `EX_TEMPFAIL` (75) and the health check re-reads that PR on its next poll; any other observation refusal is printed once and not retried until a new notification or the fallback sweep.
 An interrupted dispatch or send retains its claim or reservation; repeated sweeps and restarts cannot dispatch or request again through it.
 Unknown delivery needs read-back and an explicit recovery decision, not an automatic retry.
 Review requests reuse the park readiness gate and can tolerate only its sole stale-changes-requested blocker after all active change-request reviews are proven bound to older commits; the actual parking gate remains unchanged.
