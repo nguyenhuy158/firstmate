@@ -169,5 +169,11 @@ In the optional Firstmate Desktop app, open **Giao việc** after restarting to 
 Choose **Đọc lại biên nhận** to reread local receipts without sending anything or contacting workers.
 Check the [desktop retry rules](docs/remote-secondmates.md#desktop-dispatch-receipts) before resending an uncertain request.
 
+Each machine card in the app has its own **Healthcheck**, a read-only SSH check of the required and optional tools using the worker's account and PATH. It never installs anything.
+The card also shows slots in use against the registered limit.
+Choose **Đăng ký slot worker** or **Chỉnh số slot** to write that home's `config/lane-capacity` as a fixed or automatic limit (0 stops new work), then reread it from the machine.
+**Bật bảo trì** holds new sends for that machine in the app queue without stopping running tasks, and it stays on across restarts until Healthcheck passes.
+Quota per agent shows remaining allowance only when the machine reports fresh data, and warns before you pick an exhausted agent.
+
 Open **Dự án** in the same app to view the active home's registered projects (`data/projects.md`), register a new one (clone from GitHub, use an existing repo, or start a local-only project), or edit an existing entry's description and handoff mode.
 It never deletes projects.

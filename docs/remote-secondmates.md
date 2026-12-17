@@ -529,6 +529,9 @@ An allowed retry reuses the original delivery ID.
 A missing original generation blocks that retry even if a generation appears later.
 An uncertain legacy receipt with no worker history (**Chưa rõ máy**) blocks all new desktop sends from that home because the original destination cannot be verified.
 
+While a machine is in maintenance, Desktop stores the request in its local queue and lists it as held instead of sending it.
+A held request is resent only from its receipt, and only to the same machine and endpoint, so it never moves to another machine.
+
 ### Swallowed doorbells
 
 The remote host runs no doorbell re-ring ladder of its own.
