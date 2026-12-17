@@ -145,7 +145,7 @@ Pi's `/supervision-model` command pins a cheaper model and a shallower reasoning
 > alright merge it
 ```
 
-In Firstmate Desktop, choose **Đọc PR** in **PR Health** or **Park on review**. Paste a GitHub pull request URL into **Đọc từ liên kết** to read a PR without registering it. **Mô tả** shows the original description and **Diff** shows changes by file. GitHub can omit patches for binary or very large files.
+In Firstmate Desktop, choose **Đọc PR** in **PR Health** or **Park on review**. Paste a GitHub pull request URL into **Đọc từ liên kết** to read a PR without registering it. **Mô tả** shows the original description and **Diff** shows changes by file. Choose **Song song** for numbered old and new lines or **Xếp chồng** for the unified patch. Switching views reuses the current file. GitHub can omit patches for binary or very large files.
 
 The reader checks the active GitHub account before using a local copy. **Đọc lại** bypasses the five-minute cache. The app keeps up to 24 private files under `~/Library/Caches/Firstmate/pr-reader`, keyed by account, Firstmate home and PR. Each file holds up to 1 MiB of plain text, including private code if viewed. Expired entries are ignored after seven days and pruned on writes.
 

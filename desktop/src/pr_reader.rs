@@ -73,6 +73,7 @@ pub struct Reader {
     section: Section,
     selected: usize,
     page: usize,
+    layout: Layout,
 }
 
 fn age(seconds: u64) -> String {
@@ -88,7 +89,150 @@ fn summary(ui: &mut Ui<'_>, additions: usize, deletions: usize) {
     ui.badge(format!("−{deletions}")).danger();
 }
 
-fn diff(ui: &mut Ui<'_>, pull: &Pull, selected: &mut usize, page: &mut usize) {
+const DIFF_COLUMNS: u32 = 2;
+const ROW_GAP: i32 = 2;
+const GUTTER: i32 = 50;
+const LINE_MARK: char = '\\';
+const RANGE_SEPARATOR: char = ',';
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Layout {
+    #[default]
+    Stacked,
+    Split,
+}
+
+const LAYOUTS: [(Layout, &str); 2] = [(Layout::Stacked, "Xếp chồng"), (Layout::Split, "Song song")];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Line<'a> {
+    number: Option<usize>,
+    text: &'a str,
+}
+
+#[derive(Debug, PartialEq)]
+enum Pair<'a> {
+    Header(&'a str),
+    Sides(Option<Line<'a>>, Option<Line<'a>>),
+}
+
+fn start_of_range(value: Option<&str>, sign: char) -> Option<usize> {
+    value?
+        .strip_prefix(sign)?
+        .split(RANGE_SEPARATOR)
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn numbered<'a>(number: &mut Option<usize>, text: &'a str) -> Line<'a> {
+    let line = Line {
+        number: *number,
+        text,
+    };
+    *number = number.and_then(|n| n.checked_add(1));
+    line
+}
+
+fn align<'a>(output: &mut Vec<Pair<'a>>, old: &mut Vec<Line<'a>>, new: &mut Vec<Line<'a>>) {
+    for index in 0..old.len().max(new.len()) {
+        output.push(Pair::Sides(
+            old.get(index).copied(),
+            new.get(index).copied(),
+        ));
+    }
+    old.clear();
+    new.clear();
+}
+
+fn split_rows(patch: &str) -> Vec<Pair<'_>> {
+    let (mut left, mut right) = (None, None);
+    let (mut old, mut new, mut rows) = (Vec::new(), Vec::new(), Vec::new());
+    for text in patch.lines() {
+        if text.starts_with(DELETE) {
+            if !new.is_empty() {
+                align(&mut rows, &mut old, &mut new);
+            }
+            old.push(numbered(&mut left, text));
+        } else if text.starts_with(ADD) {
+            new.push(numbered(&mut right, text));
+        } else if text.starts_with(LINE_MARK) {
+            let note = Line { number: None, text };
+            if !new.is_empty() {
+                new.push(note);
+            } else if !old.is_empty() {
+                old.push(note);
+            } else {
+                rows.push(Pair::Sides(Some(note), Some(note)));
+            }
+        } else {
+            align(&mut rows, &mut old, &mut new);
+            if let Some(hunk) = text.strip_prefix(HUNK) {
+                let mut fields = hunk.split_whitespace();
+                left = start_of_range(fields.next(), DELETE);
+                right = start_of_range(fields.next(), ADD);
+                rows.push(Pair::Header(text));
+            } else {
+                rows.push(Pair::Sides(
+                    Some(numbered(&mut left, text)),
+                    Some(numbered(&mut right, text)),
+                ));
+            }
+        }
+    }
+    align(&mut rows, &mut old, &mut new);
+    rows
+}
+
+fn code(ui: &mut Ui<'_>, line: &str) {
+    let color = if line.starts_with(ADD) {
+        ui.theme().success
+    } else if line.starts_with(DELETE) {
+        ui.theme().danger
+    } else if line.starts_with(HUNK) {
+        ui.theme().accent
+    } else {
+        ui.theme().foreground
+    };
+    ui.text(line)
+        .text_sm()
+        .mono()
+        .text_color(color)
+        .selectable()
+        .w_fill();
+}
+
+fn side(ui: &mut Ui<'_>, line: Option<Line<'_>>) {
+    ui.row().w_fill().gap(SMALL).children(|ui| {
+        if let Some(line) = line {
+            ui.text(line.number.map(|n| n.to_string()).unwrap_or_default())
+                .w(GUTTER)
+                .mono()
+                .text_sm()
+                .muted();
+            code(ui, line.text);
+        }
+    });
+}
+
+fn draw_split(ui: &mut Ui<'_>, rows: &[Pair<'_>], page: usize) {
+    ui.grid_cols(DIFF_COLUMNS).w_fill().gap(GAP).children(|ui| {
+        ui.text("Bản cũ").font_semibold().text_sm();
+        ui.text("Bản mới").font_semibold().text_sm();
+    });
+    for row in rows.iter().skip(page * PAGE_LINES).take(PAGE_LINES) {
+        match row {
+            Pair::Header(line) => code(ui, line),
+            Pair::Sides(old, new) => {
+                ui.grid_cols(DIFF_COLUMNS).w_fill().gap(GAP).children(|ui| {
+                    side(ui, *old);
+                    side(ui, *new);
+                });
+            }
+        }
+    }
+}
+fn diff(ui: &mut Ui<'_>, pull: &Pull, selected: &mut usize, page: &mut usize, layout: &mut Layout) {
     if pull.changes.len() < pull.changed_files {
         ui.alert(format!(
             "Đã tải {} / {} tệp. PR vượt giới hạn xem trước hoặc GitHub trả về thiếu dữ liệu.",
@@ -154,7 +298,16 @@ fn diff(ui: &mut Ui<'_>, pull: &Pull, selected: &mut usize, page: &mut usize) {
         ui.alert("Diff dài đã được cắt bớt trong bản xem trước.")
             .warning();
     }
-    let pages = file.patch.lines().count().div_ceil(PAGE_LINES);
+    let previous = *layout;
+    ui.tabs(layout, &LAYOUTS).line();
+    if previous != *layout {
+        *page = 0;
+    }
+    let rows = (*layout == Layout::Split).then(|| split_rows(&file.patch));
+    let pages = rows
+        .as_ref()
+        .map_or_else(|| file.patch.lines().count(), Vec::len)
+        .div_ceil(PAGE_LINES);
     if pages > 1 {
         ui.row().w_fill().gap(SMALL).items_center().children(|ui| {
             ui.text(format!("Trang {} / {pages}", *page + 1)).muted();
@@ -179,23 +332,13 @@ fn diff(ui: &mut Ui<'_>, pull: &Pull, selected: &mut usize, page: &mut usize) {
         });
     }
     ui.separator();
-    ui.column().w_fill().gap(1).children(|ui| {
-        for line in file.patch.lines().skip(*page * PAGE_LINES).take(PAGE_LINES) {
-            let color = if line.starts_with(ADD) {
-                ui.theme().success
-            } else if line.starts_with(DELETE) {
-                ui.theme().danger
-            } else if line.starts_with(HUNK) {
-                ui.theme().accent
-            } else {
-                ui.theme().foreground
-            };
-            ui.text(line)
-                .text_sm()
-                .mono()
-                .text_color(color)
-                .selectable()
-                .w_fill();
+    ui.column().w_fill().gap(ROW_GAP).children(|ui| {
+        if let Some(rows) = rows {
+            draw_split(ui, &rows, *page);
+        } else {
+            for line in file.patch.lines().skip(*page * PAGE_LINES).take(PAGE_LINES) {
+                code(ui, line);
+            }
         }
     });
 }
@@ -203,6 +346,7 @@ fn diff(ui: &mut Ui<'_>, pull: &Pull, selected: &mut usize, page: &mut usize) {
 impl Reader {
     pub fn open(&mut self, url: &str) {
         *self = Self {
+            layout: self.layout,
             url: url
                 .trim()
                 .split(URL_SUFFIX)
@@ -329,11 +473,20 @@ impl Reader {
                 Section::Description => {
                     ui.text(&pull.body).selectable().w_fill();
                 }
-                Section::Diff => diff(ui, pull, &mut self.selected, &mut self.page),
+                Section::Diff => diff(
+                    ui,
+                    pull,
+                    &mut self.selected,
+                    &mut self.page,
+                    &mut self.layout,
+                ),
             }
         });
         if back {
-            *self = Self::default();
+            *self = Self {
+                layout: self.layout,
+                ..Default::default()
+            };
         } else if refresh {
             self.start(ui, home, head, REFRESH);
             badges.invalidate();
@@ -343,7 +496,7 @@ impl Reader {
 }
 
 #[cfg(test)]
-pub fn fixture(show_diff: bool) -> Reader {
+pub fn fixture(show_diff: bool, split: bool) -> Reader {
     let data=serde_json::from_value(serde_json::json!({
         "title":"Giữ bộ lọc khi chuyển trang danh mục",
         "body":"Khi quay lại từ trang chi tiết, danh mục giữ nguyên bộ lọc và vị trí đang xem.\n\nĐã kiểm tra\n• Lọc theo nhóm sản phẩm rồi chuyển trang.\n• Xóa bộ lọc và tải lại danh mục.\n• Quay lại từ một sản phẩm đã ngừng bán.",
@@ -352,6 +505,11 @@ pub fn fixture(show_diff: bool) -> Reader {
         {"filename":"tests/catalog.spec.ts","patch":"@@ -1 +1,3 @@\n+assert.equal(category, 'tea')\n+assert.equal(page, 2)","additions":2,"deletions":0,"clipped":false}]
     })).unwrap();
     Reader {
+        layout: if split {
+            Layout::Split
+        } else {
+            Layout::Stacked
+        },
         url: "https://github.com/example/catalog/pull/128".into(),
         response: Response {
             data: Some(data),
@@ -369,7 +527,7 @@ pub fn fixture(show_diff: bool) -> Reader {
 
 #[test]
 fn switching_pull_discards_inflight_response() {
-    let mut reader = fixture(true);
+    let mut reader = fixture(true, false);
     let (sender, receiver) = mpsc::channel();
     reader.pending = Some(receiver);
     reader.open("https://github.com/example/catalog/pull/129");
@@ -383,4 +541,52 @@ fn accepts_github_files_link_without_query_or_anchor() {
     let mut reader = Reader::default();
     reader.open(" https://github.com/example/catalog/pull/129/files?foo=bar#diff-1 ");
     assert_eq!(reader.url, "https://github.com/example/catalog/pull/129");
+}
+
+#[test]
+fn split_pairs_replacements_without_crossing_context_or_hunks() {
+    let rows = split_rows("@@ -2,4 +7,3 @@ title\n a\n-b\n-c\n+B\n d\n@@ -13 +15,2 @@\n-x\n+y\n+z");
+    assert_eq!(rows.len(), 8);
+    let at = |n, text| {
+        Some(Line {
+            number: Some(n),
+            text,
+        })
+    };
+    assert_eq!(rows[1], Pair::Sides(at(2, " a"), at(7, " a")));
+    assert_eq!(rows[2], Pair::Sides(at(3, "-b"), at(8, "+B")));
+    assert_eq!(rows[3], Pair::Sides(at(4, "-c"), None));
+    assert_eq!(rows[4], Pair::Sides(at(5, " d"), at(9, " d")));
+    assert_eq!(rows[6], Pair::Sides(at(13, "-x"), at(15, "+y")));
+    assert_eq!(rows[7], Pair::Sides(None, at(16, "+z")));
+}
+
+#[test]
+fn split_keeps_one_sided_lines_and_final_newline_notes() {
+    let rows =
+        split_rows("@@ -0,0 +1 @@\n+first\n\\ No newline at end of file\n@@ -9 +10,0 @@\n-last");
+    assert_eq!(
+        rows[1],
+        Pair::Sides(
+            None,
+            Some(Line {
+                number: Some(1),
+                text: "+first"
+            })
+        )
+    );
+    assert!(matches!(
+        rows[2],
+        Pair::Sides(None, Some(Line { number: None, .. }))
+    ));
+    assert_eq!(
+        rows[4],
+        Pair::Sides(
+            Some(Line {
+                number: Some(9),
+                text: "-last"
+            }),
+            None
+        )
+    );
 }

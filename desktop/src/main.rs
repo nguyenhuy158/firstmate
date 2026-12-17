@@ -568,6 +568,7 @@ mod tests {
             ("health", Page::Health),
             ("pr-description", Page::Health),
             ("pr-diff", Page::Health),
+            ("pr-split", Page::Health),
             ("dispatch", Page::Dispatch),
             ("overview", Page::Fleet),
             ("details", Page::Fleet),
@@ -576,8 +577,9 @@ mod tests {
             ("updates", Page::Updates),
         ] {
             app.page = page;
-            if matches!(name, "pr-description" | "pr-diff") {
-                app.health.reader = pr_reader::fixture(name == "pr-diff");
+            if matches!(name, "pr-description" | "pr-diff" | "pr-split") {
+                app.health.reader =
+                    pr_reader::fixture(name != "pr-description", name == "pr-split");
             }
             if name == "details" {
                 app.tasks = tasks::TaskView::fixture();
