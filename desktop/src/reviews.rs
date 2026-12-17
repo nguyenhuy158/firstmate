@@ -79,7 +79,27 @@ struct Row {
     details: Vec<String>,
 }
 
+const REPO_SEPARATOR: char = '/';
+
 impl Row {
+    fn repository(&self) -> Option<&str> {
+        self.name
+            .split_whitespace()
+            .next()
+            .filter(|name| !self.url.is_empty() && name.contains(REPO_SEPARATOR))
+    }
+
+    fn in_project(&self, project: &str) -> bool {
+        project.is_empty()
+            || self.repository().is_some_and(|name| {
+                name.eq_ignore_ascii_case(project)
+                    || name
+                        .rsplit(REPO_SEPARATOR)
+                        .next()
+                        .is_some_and(|repo| repo.eq_ignore_ascii_case(project))
+            })
+    }
+
     fn matches(&self, query: &str, history: bool) -> bool {
         (self.group == Group::History) == history
             && (query.is_empty()
@@ -312,6 +332,13 @@ impl Default for Panel {
 }
 
 impl Panel {
+    pub fn projects(&self) -> impl Iterator<Item = &str> {
+        self.report
+            .iter()
+            .flat_map(|data| &data.rows)
+            .filter_map(|row| row.repository()?.rsplit(REPO_SEPARATOR).next())
+    }
+
     pub fn invalidate(&mut self) {
         self.read = None;
     }
@@ -350,6 +377,7 @@ impl Panel {
         home: PathBuf,
         machines: &[Machine],
         badges: &mut Cache,
+        project: &str,
     ) {
         self.poll();
         if self.reader.show(ui, &home, badges) {
@@ -428,12 +456,9 @@ impl Panel {
         });
         let Some(data) = &self.report else { return };
         ui.card().w_fill().gap(GAP).children(|ui| {
-            let past = data
-                .rows
-                .iter()
-                .filter(|r| r.group == Group::History)
-                .count();
-            let count = data.rows.len() - past;
+            let scoped = data.rows.iter().filter(|r| r.in_project(project));
+            let past = scoped.clone().filter(|r| r.group == Group::History).count();
+            let count = scoped.clone().count() - past;
             let label = if kind == Kind::Health {
                 "PR thuộc máy"
             } else {
@@ -448,9 +473,15 @@ impl Panel {
                     ],
                 );
                 ui.spacer();
-                ui.text_input(&mut self.filter)
+                let input = ui
+                    .text_input(&mut self.filter)
                     .w(FILTER_WIDTH)
-                    .placeholder("Tìm theo PR hoặc task");
+                    .placeholder("Tìm theo PR hoặc task")
+                    .response();
+                if ui.shortcut_pressed(cpui::Shortcut::command(crate::tasks::SEARCH)) {
+                    ui.focus(&input);
+                    ui.scroll_into_view(&input);
+                }
             });
             if kind == Kind::Park {
                 let parked = data.rows.iter().filter(|r| r.group == Group::Watch).count();
@@ -460,7 +491,7 @@ impl Panel {
                     .text_sm();
             }
             let query = self.filter.trim().to_lowercase();
-            let visible = data.rows.iter().filter(|r| r.matches(&query, self.history));
+            let visible = scoped.filter(|r| r.matches(&query, self.history));
             badges.update(ui, visible.clone().map(|row| row.url.as_str()));
             let mut found = false;
             for row in visible {
@@ -521,4 +552,19 @@ fn separates_closed_and_searches_signals() {
     assert!(rows[0].matches("lint", false));
     assert!(!rows[2].matches("docs", false));
     assert!(rows[2].matches("docs", true));
+}
+
+#[test]
+fn health_scope_matches_exact_repository_and_counts_history_separately() {
+    let panel = fixture(Kind::Health);
+    let rows = &panel.report.as_ref().unwrap().rows;
+    assert_eq!(
+        rows.iter().filter(|row| row.in_project("catalog")).count(),
+        1
+    );
+    assert!(rows[0].in_project("example/catalog"));
+    assert!(!rows[0].in_project("another/catalog"));
+    assert!(!rows[0].in_project("cat"));
+    assert!(rows[2].in_project("docs") && rows[2].matches("", true));
+    assert!(rows.iter().all(|row| row.in_project("")));
 }

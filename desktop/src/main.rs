@@ -104,8 +104,8 @@ struct Controls {
 fn machine(
     ui: &mut Ui<'_>,
     m: &Machine,
-    tasks: &[tasks::Task],
-    machines: &[Machine],
+    tasks: &[&tasks::Task],
+    data: &Snapshot,
     controls: &mut Controls,
     home: PathBuf,
 ) {
@@ -160,7 +160,7 @@ fn machine(
             if m.maintenance {
                 ui.badge(maintenance::BADGE).warning();
             }
-            controls.maintenance.show(ui, m, tasks, home);
+            controls.maintenance.show(ui, m, &data.tasks, home);
             return;
         }
         let p = &m.pressure;
@@ -223,15 +223,15 @@ fn machine(
         }
         controls.slots.card(ui, m, home.clone());
         controls.checks.button(ui, &home, &m.home);
-        quota::show(ui, m, machines);
-        controls.maintenance.show(ui, m, tasks, home);
+        quota::show(ui, m, &data.machines);
+        controls.maintenance.show(ui, m, &data.tasks, home);
         if m.tasks_ok == Some(false) {
             ui.badge("Thiếu dữ liệu phiên").warning();
         }
     });
 }
 
-#[derive(Default, Clone, Copy, PartialEq)]
+#[derive(Default, Clone, Copy, PartialEq, Hash)]
 enum Page {
     #[default]
     Fleet,
@@ -256,6 +256,7 @@ const PAGES: [(Page, &str); 8] = [
 
 #[derive(Default)]
 struct Dashboard {
+    return_to_tasks: bool,
     data: Snapshot,
     receiver: Option<mpsc::Receiver<Event>>,
     updated: Option<Instant>,
@@ -324,21 +325,35 @@ impl Dashboard {
             self.dispatch.busy(),
         );
         self.controls.checks.details(ui, &self.data.machines);
+        let scoped = self.tasks.scoped(&self.data);
         for row in self.data.machines.chunks(COLUMNS) {
             ui.row().w_fill().items_stretch().gap(GAP).children(|ui| {
                 for m in row {
                     machine(
                         ui,
                         m,
-                        &self.data.tasks,
-                        &self.data.machines,
+                        &scoped,
+                        &self.data,
                         &mut self.controls,
                         self.settings.home(),
                     );
                 }
             });
         }
-        self.tasks.show(ui, &self.data.tasks);
+        self.tasks.show(ui, scoped, self.data.journal.as_ref());
+        if let Some(url) = self.tasks.take_pr() {
+            if !self.health.reader.can_open() {
+                ui.alert("Chờ thao tác merge hiện tại hoàn tất trước khi đọc PR khác.")
+                    .warning();
+                return;
+            }
+            self.health.reader.open(&url);
+            self.page = Page::Health;
+            self.return_to_tasks = true;
+        }
+        if self.tasks.take_refresh() {
+            self.refresh(ui.waker());
+        }
     }
     fn drills(&self, ui: &mut Ui<'_>) {
         let data = &self.data;
@@ -484,6 +499,13 @@ impl App for Dashboard {
             });
             let previous_page = self.page;
             ui.tabs(&mut self.page, &PAGES).line();
+            self.tasks.bind(&self.settings.home(), self.settings.storage());
+            if previous_page != self.page {
+                self.return_to_tasks = false;
+            }
+            if self.page == Page::Fleet || (self.page == Page::Health && !self.health.reader.active()) {
+                self.tasks.project_filter(ui, &self.data, self.health.projects());
+            }
             if previous_page == Page::Settings && self.page != previous_page {
                 self.settings.invalidate_usage();
             }
@@ -493,7 +515,12 @@ impl App for Dashboard {
                 )
                 .warning();
             }
-            ui.scroll()
+            let scroll_key = (
+                self.page,
+                self.tasks.inspecting_history(),
+                self.health.reader.active() && self.page == Page::Health,
+            );
+            ui.key(scroll_key, |ui| ui.scroll()
                 .fill()
                 .gap(SECTION)
                 .children(|ui| match self.page {
@@ -509,8 +536,20 @@ impl App for Dashboard {
                         self.dispatch
                             .show(ui, self.settings.home(), &self.data.machines)
                     }
-                    Page::Park => self.park.show(ui, reviews::Kind::Park,self.settings.home(),&self.data.machines, &mut self.badges),
-                    Page::Health => self.health.show(ui,reviews::Kind::Health,self.settings.home(),&self.data.machines, &mut self.badges),
+                    Page::Park => self.park.show(
+                        ui, reviews::Kind::Park, self.settings.home(),
+                        &self.data.machines, &mut self.badges, "",
+                    ),
+                    Page::Health => {
+                        self.health.show(
+                            ui, reviews::Kind::Health, self.settings.home(),
+                            &self.data.machines, &mut self.badges, self.tasks.project(),
+                        );
+                        if self.return_to_tasks && !self.health.reader.active() {
+                            self.page = Page::Fleet;
+                            self.return_to_tasks = false;
+                        }
+                    }
                     Page::Drills => self.drills(ui),
                     Page::Settings | Page::Updates if self.dispatch.busy() => {
                         ui.alert("Chờ xác nhận gửi hoặc quay lại Giao việc trước khi đổi cài đặt hay nâng cấp.")
@@ -533,7 +572,7 @@ impl App for Dashboard {
                             self.refresh(ui.waker());
                         }
                     }
-                });
+                }));
         });
     }
 }
@@ -654,8 +693,14 @@ mod tests {
             ("drills", Page::Drills),
             ("settings", Page::Settings),
             ("updates", Page::Updates),
+            ("kanban", Page::Fleet),
+            ("timeline", Page::Fleet),
+            ("scoped", Page::Fleet),
+            ("scoped-health", Page::Health),
+            ("narrow", Page::Fleet),
         ] {
             app.page = page;
+            app.controls = Controls::default();
             if matches!(name, "pr-description" | "pr-diff" | "pr-split") {
                 app.health.reader =
                     pr_reader::fixture(name != "pr-description", name == "pr-split");
@@ -665,6 +710,21 @@ mod tests {
             }
             if page == Page::Projects {
                 app.projects = projects::fixture(name == "project-add");
+            }
+            if matches!(name, "kanban" | "timeline") {
+                app.data.accept(Event::Machine {
+                    home: SHARED.into(),
+                    value: json!({"checked":fleet::now(),"online":false,"error":"Mất kết nối đến VM"}),
+                });
+                app.data.journal = Some(tasks::TaskJournal::fixture());
+                app.tasks = tasks::TaskView::board_fixture(name == "timeline");
+            }
+            if name == "scoped" {
+                app.tasks = tasks::TaskView::scoped_fixture();
+                app.health = reviews::fixture(reviews::Kind::Health);
+            }
+            if name == "narrow" {
+                app.tasks = tasks::TaskView::board_fixture(false);
             }
             if name == "details" {
                 app.tasks = tasks::TaskView::fixture();
@@ -679,10 +739,15 @@ mod tests {
                 app.controls.slots = slots::fixture();
             }
             if name == "checks" {
-                app.controls.slots = slots::Slots::default();
                 app.controls.checks = healthcheck::fixture();
             }
-            let mut frame = cpui::Offscreen::new(WINDOW.0 as f32, WINDOW.1 as f32, 1.0).unwrap();
+            const BOARD_CAPTURE_HEIGHT: i32 = 1360;
+            let size = match name {
+                "narrow" => MINIMUM,
+                "kanban" | "timeline" | "scoped" => (WINDOW.0, BOARD_CAPTURE_HEIGHT),
+                _ => WINDOW,
+            };
+            let mut frame = cpui::Offscreen::new(size.0 as f32, size.1 as f32, 1.0).unwrap();
             let mut context = cpui::Context::new(Theme::dark());
             context.frame(&mut frame, &mut app);
             let pixels = &frame.snapshot().pixels;

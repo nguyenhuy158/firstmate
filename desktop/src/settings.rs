@@ -103,6 +103,10 @@ fn preference_home(user: &Path, file: &Path) -> Option<PathBuf> {
 }
 
 fn save(file: &Path, path: &Path) -> io::Result<()> {
+    save_private(file, path.as_os_str().as_encoded_bytes())
+}
+
+pub fn save_private(file: &Path, bytes: &[u8]) -> io::Result<()> {
     ensure_private(file)?;
     let pending = file.with_extension(format!("tmp-{}", std::process::id()));
     let mut output = OpenOptions::new()
@@ -111,7 +115,7 @@ fn save(file: &Path, path: &Path) -> io::Result<()> {
         .mode(PRIVATE)
         .open(&pending)?;
     let result = output
-        .write_all(path.as_os_str().as_encoded_bytes())
+        .write_all(bytes)
         .and_then(|_| output.sync_all())
         .and_then(|_| fs::rename(&pending, file));
     if result.is_err() {
@@ -206,6 +210,10 @@ impl Settings {
 
     pub fn invalidate_usage(&mut self) {
         self.checked = false;
+    }
+
+    pub fn storage(&self) -> &Path {
+        &self.storage
     }
 
     pub fn home(&self) -> PathBuf {

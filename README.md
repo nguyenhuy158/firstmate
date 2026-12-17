@@ -176,5 +176,13 @@ Choose **Đăng ký slot worker** or **Chỉnh số slot** to write that home's 
 **Bật bảo trì** holds new sends for that machine in the app queue without stopping running tasks, and it stays on across restarts until Healthcheck passes.
 Quota per agent shows remaining allowance only when the machine reports fresh data, and warns before you pick an exhausted agent.
 
+**Công việc** shows tasks as a board with the lanes **Chờ giao**, **Đang chạy**, **Chờ quyết định**, **Bị chặn** and **Đã xong**.
+Tasks without a verified state are listed under **Chưa xác minh**.
+Choose **Chi tiết** on a card for its details, **Đọc PR** to open its PR in PR Health, and **Lịch sử** for its timeline.
+History lists up to 500 recent events with attempt numbers and measured durations, filtered by date and state, and keeps them in `~/.config/firstmate/history` on this machine.
+Search with `Cmd+F` and go back with `Cmd+[` or `Esc`.
+The project filter is saved, and PR Health shows only that project's PRs while it is set; **Bỏ lọc dự án** clears it.
+A task with no progress for 900 seconds is flagged as silent; write a number of seconds from 1 to 86400 in `config/desktop-stall-seconds` to change that.
+
 Open **Dự án** in the same app to view the active home's registered projects (`data/projects.md`), register a new one (clone from GitHub, use an existing repo, or start a local-only project), or edit an existing entry's description and handoff mode.
 It never deletes projects.

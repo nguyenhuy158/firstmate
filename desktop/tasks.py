@@ -51,6 +51,27 @@ VERB = "verb"
 CAPTAIN = "captain-hold"
 HTTPS = "https://"
 RESOLVED = "resolved"
+CREATED = "created"
+ASSIGNED = "assigned"
+RECEIVED = "received"
+RETRY = "retry"
+FAILED = "failed"
+PAUSED = "paused"
+PARKED = "parked"
+WORKER = "worker"
+ENDPOINT = "endpoint_task_id"
+PROGRESS = "progress"
+HISTORY_LIMIT = 200
+MILESTONES = {
+    "created_epoch": CREATED,
+    "assigned_epoch": ASSIGNED,
+    "received_epoch": RECEIVED,
+    "started_epoch": WORKING,
+    "decision_epoch": DECISION,
+    "retry_epoch": RETRY,
+    "completed_epoch": DONE,
+}
+HANDOFF = (CREATED, ASSIGNED, RECEIVED)
 GROUPS = (
     (LANDED, DONE),
     (QUEUED, QUEUED),
@@ -59,7 +80,8 @@ GROUPS = (
     (ENDPOINTS, UNKNOWN),
     (DECISIONS, DECISION),
 )
-STATES = {DONE, DECISION, WORKING, BLOCKED, QUEUED, "paused", "parked", "failed"}
+STATES = {DONE, DECISION, WORKING, BLOCKED, QUEUED, PAUSED, PARKED, FAILED}
+EVENTS = STATES | set(MILESTONES.values()) | {RESOLVED, PROGRESS}
 HANDLE = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,119}")
 GIT_REF = re.compile(r"[\w.-]+(?:/[\w.-]+)*")
 GITHUB_PR = re.compile(r"https://github\.com/[\w.-]+/([\w.-]+)/pull/[1-9]\d*")
@@ -110,14 +132,38 @@ def timestamp(epoch):
     return ""
 
 
-def latest_event(home, task):
-    lines = local_read(home, Path(STATE_DIR) / (task + STATUS)).splitlines()
-    for line in reversed(lines):
-        event = EVENT.match(line)
-        if event and event[1] in STATES | {RESOLVED}:
+def in_order(events):
+    stamps = [stamp for _, stamp in events]
+    return stamps == sorted(stamps)
+
+
+def timeline(home, task, row, local):
+    events = []
+    for key, verb in MILESTONES.items():
+        epoch = row.get(key)
+        if key in row:
+            events.append((verb, epoch if timestamp(epoch) else 0))
+    handoff = [event for event in events if event[0] in HANDOFF]
+    milestones = len(events)
+    if local:
+        lines = local_read(home, Path(STATE_DIR) / (task + STATUS)).splitlines()
+        for line in lines:
+            event = EVENT.match(line)
+            if not event or event[1] not in EVENTS:
+                continue
             stamp = STAMP.search(event[0])
-            return event[1], timestamp(int(stamp[1])) if stamp else ""
-    return "", ""
+            epoch = int(stamp[1]) if stamp else 0
+            events.append((event[1], epoch if timestamp(epoch) else 0))
+    statuses = events[milestones:]
+    skewed = not (in_order(handoff) and in_order(statuses))
+    return list(dict.fromkeys(events))[-HISTORY_LIMIT:], skewed
+
+
+def latest(events):
+    if not events:
+        return "", 0
+    _, newest = max(enumerate(events), key=lambda item: (item[1][1], item[0]))
+    return newest
 
 
 def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[dict]:
@@ -195,7 +241,16 @@ def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[di
             project = project or match[1]
         else:
             url = ""
-        event, updated = latest_event(home, task) if local else ("", "")
+        events, skewed = timeline(home, task, row, local)
+        event, last = latest(events)
+        updated = timestamp(last)
+        worker = row.get(WORKER) or meta.get(ENDPOINT) or task
+        if (
+            not isinstance(worker, str)
+            or not HANDLE.fullmatch(worker)
+            or not label(worker)
+        ):
+            worker = task
         completion = row.get(COMPLETION)
         date = completion.get(DATE) if isinstance(completion, dict) else None
         if row[STATE] == DONE and isinstance(date, str) and ISO_DATE.fullmatch(date):
@@ -211,6 +266,10 @@ def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[di
                 pr=url,
                 updated=updated,
                 observed=observed,
+                epoch=generated if observed else 0,
+                worker=worker,
+                timeline=events,
+                skewed=skewed,
                 event=event,
                 stale=stale and row[STATE] == UNKNOWN,
                 unverified=not verified and row[STATE] == UNKNOWN,

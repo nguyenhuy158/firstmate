@@ -64,7 +64,13 @@ class StreamTest(unittest.TestCase):
             patch.object(fleet.maintenance, "collect", return_value={}),
             patch.object(fleet.quota, "collect", return_value=[]),
         ):
-            events = list(fleet.snapshot_events())
+            with patch.object(fleet.task_journal, "capture", return_value=None) as capture:
+                events = list(fleet.snapshot_events(archive=True))
+            capture.assert_called_once()
+            _, probes, reports = capture.call_args.args
+            self.assertEqual(set(probes), {"main", *machines})
+            self.assertEqual(set(reports), {"main", fleet.SHARED})
+            self.assertEqual([e["value"] for e in events if e["kind"] == "journal"], [None])
         self.assertEqual(events[0]["value"], ["main", *machines])
         self.assertEqual([e["value"] for e in events if e["kind"] == "history"], [None])
         self.assertEqual(
