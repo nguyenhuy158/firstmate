@@ -1,10 +1,11 @@
 use crate::{CARD_SIZE, GAP, Machine, SMALL, tool_path};
 use cpui::{FileDialog, FileDialogOutcome, Ui};
+use serde::Deserialize;
 use std::{
     env,
-    fs::{self, File, OpenOptions},
+    fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
@@ -12,7 +13,16 @@ use std::{
 
 const OVERRIDE: &str = "FM_HOME";
 const DEFAULT_HOME: &str = "Documents/firstmate";
-const PREFERENCE: &str = "Library/Application Support/Firstmate/home";
+const LEGACY: &str = "Library/Application Support/Firstmate/home";
+const ROOT: &str = ".config/firstmate";
+const PREFERENCE: &str = ".config/firstmate/home";
+const SCRIPT: &str = "pr_reader.py";
+const USAGE: &str = "--usage";
+const PRIVATE_DIRECTORY: u32 = 0o700;
+const PUBLIC_BITS: u32 = 0o077;
+const KIB: u64 = 1024;
+const MIB: u64 = KIB * KIB;
+const STORAGE_ERROR: &str = "Không đọc được cache. Kiểm tra quyền truy cập ~/.config/firstmate.";
 const PICK_HOME: &str = "choose-firstmate-home";
 const PRIMARY: &str = "main";
 const TOOLS: &[&str] = &["python3", "git", "jq", "ssh", "wrangler"];
@@ -35,8 +45,65 @@ fn validate(path: &Path) -> bool {
     })
 }
 
+#[derive(Deserialize)]
+struct Usage {
+    size: u64,
+    count: usize,
+    limit: u64,
+}
+
+fn bytes(value: u64) -> String {
+    if value >= MIB && value.is_multiple_of(MIB) {
+        format!("{} MiB", value / MIB)
+    } else if value >= MIB {
+        format!("{:.2} MiB", value as f64 / MIB as f64)
+    } else if value >= KIB {
+        format!("{:.1} KiB", value as f64 / KIB as f64)
+    } else {
+        format!("{value} B")
+    }
+}
+
+fn usage() -> Option<Usage> {
+    let output = crate::python(SCRIPT).arg(USAGE).output().ok()?;
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+fn ensure_private(file: &Path) -> io::Result<()> {
+    let folder = file.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let config = folder.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if config.is_symlink() || folder.is_symlink() || file.is_symlink() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    DirBuilder::new()
+        .recursive(true)
+        .mode(PRIVATE_DIRECTORY)
+        .create(folder)?;
+    if folder.metadata()?.permissions().mode() & PUBLIC_BITS != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+fn preference_home(user: &Path, file: &Path) -> Option<PathBuf> {
+    let legacy = user.join(LEGACY);
+    let migrating = !file.try_exists().ok()?;
+    let source = if migrating { legacy.as_path() } else { file };
+    if !source.is_file() || source.is_symlink() || source.canonicalize().ok()? != source {
+        return None;
+    }
+    let home = PathBuf::from(fs::read_to_string(source).ok()?);
+    if !home.is_absolute() {
+        return None;
+    }
+    if migrating {
+        let _ = save(file, &home);
+    }
+    Some(home)
+}
+
 fn save(file: &Path, path: &Path) -> io::Result<()> {
-    fs::create_dir_all(file.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    ensure_private(file)?;
     let pending = file.with_extension(format!("tmp-{}", std::process::id()));
     let mut output = OpenOptions::new()
         .write(true)
@@ -54,6 +121,7 @@ fn save(file: &Path, path: &Path) -> io::Result<()> {
 }
 
 struct Check {
+    usage: Option<Usage>,
     selected: Option<PathBuf>,
     warnings: Vec<String>,
 }
@@ -65,7 +133,7 @@ fn check(home: PathBuf, destination: Option<PathBuf>) -> Result<Check, &'static 
             return Err(INVALID_FOLDER);
         }
         save(&file, &home)
-            .map_err(|_| "Không lưu được cài đặt. Kiểm tra quyền ghi Application Support.")?;
+            .map_err(|_| "Không lưu được cài đặt. Kiểm tra quyền ghi ~/.config/firstmate.")?;
         Some(home.clone())
     } else {
         if !validate(&home) {
@@ -89,10 +157,16 @@ fn check(home: PathBuf, destination: Option<PathBuf>) -> Result<Check, &'static 
             "Mở Firstmate và kiểm tra quyền đọc {SUMMARY} để xem phiên."
         ));
     }
-    Ok(Check { selected, warnings })
+    Ok(Check {
+        selected,
+        warnings,
+        usage: None,
+    })
 }
 
 pub struct Settings {
+    storage: PathBuf,
+    usage: Option<Usage>,
     home: PathBuf,
     preference: Option<PathBuf>,
     candidate: Option<PathBuf>,
@@ -115,14 +189,11 @@ impl Settings {
     fn load(user: &Path, forced: Option<PathBuf>) -> Self {
         let preference = forced.is_none().then(|| user.join(PREFERENCE));
         let home = forced
-            .or_else(|| {
-                fs::read_to_string(preference.as_ref()?)
-                    .ok()
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
-            })
+            .or_else(|| preference_home(user, preference.as_ref()?))
             .unwrap_or_else(|| user.join(DEFAULT_HOME));
         Self {
+            storage: user.join(ROOT),
+            usage: None,
             home,
             preference,
             candidate: None,
@@ -131,6 +202,10 @@ impl Settings {
             pending: None,
             checked: false,
         }
+    }
+
+    pub fn invalidate_usage(&mut self) {
+        self.checked = false;
     }
 
     pub fn home(&self) -> PathBuf {
@@ -145,14 +220,18 @@ impl Settings {
         self.pending = Some(receive);
         self.error = None;
         thread::spawn(move || {
-            let _ = send.send(check(home, destination));
+            let result = check(home, destination).map(|mut report| {
+                report.usage = usage();
+                report
+            });
+            let _ = send.send(result);
             waker.wake();
         });
     }
 
     pub fn show(&mut self, ui: &mut Ui<'_>, machines: &[Machine], d1_ok: bool) -> bool {
         let mut refresh = false;
-        if !self.checked {
+        if !self.checked && self.pending.is_none() {
             self.checked = true;
             self.start(ui, None);
         }
@@ -163,6 +242,7 @@ impl Settings {
                         self.home = home;
                         refresh = true;
                     }
+                    self.usage = check.usage;
                     self.warnings = check.warnings;
                     self.pending = None;
                 }
@@ -214,6 +294,37 @@ impl Settings {
         });
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().w_fill().items_center().children(|ui| {
+                ui.text("Cache PR").font_semibold().text_size(CARD_SIZE);
+                ui.spacer();
+                if ui
+                    .button("Đo lại")
+                    .outline()
+                    .disabled(self.pending.is_some())
+                    .clicked()
+                {
+                    self.start(ui, None);
+                }
+            });
+            if let Some(usage) = &self.usage {
+                ui.row().items_center().gap(SMALL).children(|ui| {
+                    ui.text(bytes(usage.size))
+                        .font_semibold()
+                        .text_size(CARD_SIZE);
+                    ui.text(format!("/ {}  ·  {} tệp", bytes(usage.limit), usage.count))
+                        .muted();
+                });
+            } else if self.pending.is_none() {
+                ui.alert(STORAGE_ERROR).warning();
+            }
+            if self.pending.is_some() {
+                ui.text("Đang đo dung lượng…").muted();
+            }
+            ui.text(format!("Dữ liệu ứng dụng  ·  {}", self.storage.display()))
+                .mono()
+                .selectable();
+        });
+        ui.card().w_fill().gap(GAP).children(|ui| {
+            ui.row().w_fill().items_center().children(|ui| {
                 ui.text("Kiểm tra kết nối").font_semibold().text_size(CARD_SIZE);
                 ui.spacer();
                 if ui.button("Kiểm tra lại").outline().disabled(self.pending.is_some() || self.candidate.is_some()).clicked() {
@@ -258,6 +369,11 @@ impl Settings {
 pub fn fixture() -> Settings {
     let mut settings = Settings::load(Path::new("/Users/demo"), None);
     settings.checked = true;
+    settings.usage = Some(Usage {
+        size: 3_768_320,
+        limit: 24 * MIB,
+        count: 8,
+    });
     settings
 }
 
@@ -266,9 +382,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn formats_empty_small_and_large_cache_sizes() {
+        assert_eq!(bytes(0), "0 B");
+        assert_eq!(bytes(1536), "1.5 KiB");
+        assert_eq!(bytes(1024 * 1024), "1 MiB");
+    }
+
+    #[test]
+    fn copies_existing_preference_once_and_rejects_symlinks() {
+        let base = env::temp_dir().join(format!("fm-legacy-settings-{}", std::process::id()));
+        fs::create_dir(&base).unwrap();
+        let base = base.canonicalize().unwrap();
+        let old = base.join(LEGACY);
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "/first").unwrap();
+        let current = base.join(PREFERENCE);
+        assert_eq!(Settings::load(&base, None).home(), Path::new("/first"));
+        assert_eq!(fs::read_to_string(&current).unwrap(), "/first");
+        fs::write(&old, "/second").unwrap();
+        assert_eq!(Settings::load(&base, None).home(), Path::new("/first"));
+        fs::remove_file(&current).unwrap();
+        std::os::unix::fs::symlink(&old, &current).unwrap();
+        assert!(save(&current, Path::new("/other")).is_err());
+        assert_eq!(fs::read_to_string(old).unwrap(), "/second");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn only_valid_home_is_saved_and_override_wins() {
         let base = env::temp_dir().join(format!("firstmate-settings-{}", std::process::id()));
         fs::create_dir(&base).unwrap();
+        let base = base.canonicalize().unwrap();
         let file = base.join(PREFERENCE);
         let home = base.join("home with spaces");
         assert_eq!(Settings::load(&base, None).home(), base.join(DEFAULT_HOME));

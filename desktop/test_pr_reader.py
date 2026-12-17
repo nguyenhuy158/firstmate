@@ -51,6 +51,32 @@ class ReaderTests(TestCase):
     def load(self, action="read", expected="", home=None, url=URL):
         return reader.read(home or self.home, self.directory, url, action, expected)
 
+    def test_cache_usage_and_private_migration(self):
+        with patch.object(Path, "home", return_value=self.home):
+            self.directory = self.home / reader.LEGACY
+            self.load()
+            (original,) = self.directory.iterdir()
+            self.directory = reader.cache_directory()
+            self.assertEqual(self.directory, self.home / ".config/firstmate/cache/pr-reader")
+            (self.directory / ("a" * 64 + ".json")).symlink_to(original)
+            self.assertTrue(self.load()["cached"])
+            self.assertEqual(len(self.pages), 1)
+            stats = reader.usage(self.directory)
+            self.assertEqual(stats["count"], 1)
+            self.assertEqual(stats["size"], original.stat().st_size)
+            self.assertEqual(stats["limit"], reader.MAX_BYTES * reader.MAX_ENTRIES)
+            (self.directory / original.name).unlink()
+            self.assertEqual(reader.usage(reader.cache_directory())["size"], 0)
+            self.assertTrue(original.exists())
+
+    def test_unsafe_storage_still_allows_direct_read(self):
+        with patch.object(Path, "home", return_value=self.home):
+            (self.home / ".config").symlink_to(self.home)
+            self.directory = reader.cache_directory()
+            self.assertIsNone(self.directory)
+            self.assertTrue(reader.usage(self.directory)["error"])
+            self.assertEqual(self.load()["warning"], reader.NOT_SAVED)
+
     def test_private_reuse_and_refresh(self):
         result = self.load()["data"]
         self.assertEqual(result["body"], "Mô tả")
