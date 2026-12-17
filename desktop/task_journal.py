@@ -129,7 +129,7 @@ def observe(db, old, card, now):
     awaiting = False if new_attempt else old.awaiting
     consistent = not card.get(SKEWED) and all(0 < stamp <= now for _, stamp in events)
     progress = 0 if new_attempt else old.progress
-    for verb, stamp in events:
+    for verb, stamp in sorted(events, key=lambda event: event[1]):
         if not stamp:
             continue
         measured = consistent

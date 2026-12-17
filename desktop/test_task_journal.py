@@ -118,6 +118,21 @@ class JournalTest(unittest.TestCase):
         self.assertTrue(all(e["measured"] for e in report["events"]))
         self.assertIn(100, [e["duration"] for e in report["events"]])
 
+    def awaiting_alert(self, events):
+        self.read(0, task(0, state=t.QUEUED, events=events))
+        step = journal.POLL_GAP - 10
+        for now in range(step, journal.DEFAULT_THRESHOLD + 2 * step, step):
+            card = self.read(now, task(now, state=t.QUEUED, events=events))["cards"][0]
+        return card["alert"]
+
+    def test_reassign_after_older_working_status_awaits_acceptance(self):
+        events = [(t.ASSIGNED, 0), (t.WORKING, -100)]
+        self.assertEqual(self.awaiting_alert(events), journal.NOT_ACCEPTED)
+
+    def test_equal_stamps_keep_listed_order(self):
+        events = [(t.ASSIGNED, 0), (t.RECEIVED, 0)]
+        self.assertEqual(self.awaiting_alert(events), "")
+
     def test_no_progress_sleep_gap_network_and_recovery(self):
         self.read(0, task(0))
         wake = journal.POLL_GAP + 10
