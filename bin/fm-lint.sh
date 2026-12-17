@@ -50,11 +50,12 @@
 # invocations in the core bin/ and bin/backends/ scripts so every configured
 # backlog backend follows the same tasks-axi lifecycle path.
 #
-# Lint defaults to two concurrency-limited workers over two stable logical
-# shards, and each worker runs ONE canonical root per ShellCheck process, so a
-# run holds at most JOBS concurrent ShellCheck processes. Diagnostics replay
-# in stable shard/root order. FM_LINT_JOBS=1 changes concurrency, not diagnostics
-# or exit selection.
+# Lint runs over two stable logical shards with concurrency-limited workers:
+# two in CI and one on a local developer machine (FM_LINT_JOBS or --jobs
+# overrides both). Each worker runs ONE canonical root per ShellCheck process,
+# so a run holds at most JOBS concurrent ShellCheck processes. Diagnostics
+# replay in stable shard/root order. FM_LINT_JOBS changes concurrency, not
+# diagnostics or exit selection.
 # --partition <k>of<n> splits the selected inventory across n CI runners,
 # each with those same concurrency-limited workers. Partitions of the full
 # canonical set are complete, disjoint, and byte-weight balanced; --list-files
@@ -80,7 +81,12 @@
 # named error, so a required-bounds run never lints uncapped. Without
 # FM_LINT_REQUIRE_BOUNDS (a local developer lint, where hosts like macOS
 # cannot apply the address-space limit at all) each root still runs in its
-# own ShellCheck process with identical diagnostics, just unbounded.
+# own ShellCheck process with identical diagnostics, without the deadline and
+# the address-space limit but under a resident-memory ceiling
+# (FM_LINT_ROOT_RSS_KIB, default 8388608 = 8 GiB). A watchdog polls the root's
+# RSS once a second and kills a root that passes the ceiling; the kill is
+# reported as a memory failure, so the retry without --external-sources below
+# applies. Bounds mode does not use the ceiling.
 #
 # If a source-following root exits with a memory failure, it is retried once
 # without --external-sources under the same memory limit and only the time
@@ -129,6 +135,11 @@ REQUIRED_SHELLCHECK=0.11.0
 # Cross-file codes that need --external-sources. No-source checks (local
 # changed-file mode and memory fallback) cannot judge them.
 LOCAL_NOX_EXCLUDE=SC1091,SC2034,SC2153,SC2329
+DEFAULT_ROOT_RSS_KIB=8388608
+RSS_POLL_SECONDS=1
+RSS_CEILING_RC=251
+CI_DEFAULT_JOBS=2
+LOCAL_DEFAULT_JOBS=1
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$SELF_DIR/fm-lint.sh"
 ROOT="$(cd "$SELF_DIR/.." && pwd -P)"
@@ -252,10 +263,29 @@ fm_lint_classify_root() {  # <rc> <root-stderr-file>
   esac
 }
 
+fm_lint_rss_guard() {  # <pid> <marker-file> <ceiling-kib>
+  local pid=$1 marker=$2 ceiling_kib=$3 rss_kib
+  while kill -0 "$pid" 2>/dev/null; do
+    rss_kib=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d '[:space:]')
+    case "$rss_kib" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$rss_kib" -gt "$ceiling_kib" ]; then
+          : > "$marker"
+          kill -KILL "$pid" 2>/dev/null
+          return 0
+        fi
+        ;;
+    esac
+    sleep "$RSS_POLL_SECONDS"
+  done
+}
+
 # Run one ShellCheck invocation under the given deadline and the per-root
 # address-space limit, returning its exit status in FM_LINT_LAST_RC.
 fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds> <args...>
   local path=$1 root_out=$2 root_err=$3 rss_file=$4 seconds=$5 invocation_rc=0
+  local guard_pid rss_marker="$rss_file.ceiling"
   shift 5
   if [ "${FM_LINT_INTERNAL_BOUNDED:-none}" != none ]; then
     # The watchdog runs in a process group of its own (the same setpgrp hop the
@@ -274,10 +304,19 @@ fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds>
     wait "$FM_LINT_WORKER_RUN_PID" || invocation_rc=$?
     FM_LINT_WORKER_RUN_PID=
   else
+    rm -f "$rss_marker"
     "$FM_LINT_SHELLCHECK" "$@" -- "$path" > "$root_out" 2> "$root_err" &
     FM_LINT_WORKER_RUN_PID=$!
+    fm_lint_rss_guard "$FM_LINT_WORKER_RUN_PID" "$rss_marker" \
+      "${FM_LINT_INTERNAL_RSS_KIB:-$DEFAULT_ROOT_RSS_KIB}" &
+    guard_pid=$!
     wait "$FM_LINT_WORKER_RUN_PID" || invocation_rc=$?
+    kill "$guard_pid" 2>/dev/null || true
+    wait "$guard_pid" 2>/dev/null || true
     FM_LINT_WORKER_RUN_PID=
+    if [ -e "$rss_marker" ]; then
+      invocation_rc=$RSS_CEILING_RC
+    fi
   fi
   FM_LINT_LAST_RC=$invocation_rc
 }
@@ -739,7 +778,11 @@ fm_lint_run_backend_purity() {
   }
 }
 
-JOBS=${FM_LINT_JOBS:-2}
+if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
+  JOBS=${FM_LINT_JOBS:-$CI_DEFAULT_JOBS}
+else
+  JOBS=${FM_LINT_JOBS:-$LOCAL_DEFAULT_JOBS}
+fi
 TELEMETRY=${FM_LINT_TELEMETRY:-}
 FAST=0
 ANALYSIS_MODE=full
@@ -1148,18 +1191,20 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # tests/fm-pending-reply.test.sh, and
 # tests/fm-launch-prompt-signals-live-e2e.test.sh. CI runs one root per
 # lint job, so worst-case resident demand is ~8 GiB plus runner overhead,
-# inside the 16 GiB runner. Local lint defaults to two workers; two such
-# caps allow ~16 GiB resident plus host overhead, so use FM_LINT_JOBS=1 on
-# smaller local machines. A root that exceeds its cap fails by name.
+# inside the 16 GiB runner. Local lint defaults to one worker, so a local run
+# holds one root at a time; FM_LINT_JOBS=2 overlaps two. A root that exceeds
+# its cap fails by name.
 # Never disable, narrow, or redirect source-following to fit a root under
 # the cap. The roots sidecar records each root's peak RSS; roots peaking
 # above about 3 GiB resident are reduction candidates,
 # bin/fm-pending-reply-lib.sh first (its separate dedup fix is PR 5753).
 ROOT_MEMORY_KIB=${FM_LINT_ROOT_MEMORY_KIB:-12582912}
+ROOT_RSS_KIB=${FM_LINT_ROOT_RSS_KIB:-$DEFAULT_ROOT_RSS_KIB}
 for bound_pair in \
   "FM_LINT_ROOT_SECONDS=$ROOT_SECONDS" \
   "FM_LINT_ROOT_GRACE=$ROOT_GRACE" \
-  "FM_LINT_ROOT_MEMORY_KIB=$ROOT_MEMORY_KIB"; do
+  "FM_LINT_ROOT_MEMORY_KIB=$ROOT_MEMORY_KIB" \
+  "FM_LINT_ROOT_RSS_KIB=$ROOT_RSS_KIB"; do
   case "${bound_pair#*=}" in
     ''|0*|*[!0-9]*)
       printf 'fm-lint.sh: %s must be a positive integer, got %s.\n' \
@@ -1386,6 +1431,7 @@ fm_lint_run_worker() {  # <worker-index>
     FM_LINT_INTERNAL_EXCLUDE="$EXCLUDE_CODES"
     FM_LINT_INTERNAL_BOUNDED="$BOUND_MECH"
     FM_LINT_INTERNAL_MEMORY_KIB="$ROOT_MEMORY_KIB"
+    FM_LINT_INTERNAL_RSS_KIB="$ROOT_RSS_KIB"
     FM_LINT_INTERNAL_ROOT_SECS="$ROOT_SECONDS"
     FM_LINT_INTERNAL_GRACE="$ROOT_GRACE"
     FM_LINT_INTERNAL_ROOTS_LOG="$ROOTS_LOG"

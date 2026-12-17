@@ -2051,6 +2051,73 @@ SH
   pass "memory failures retry without source following, exclude cross-file codes, and preserve a real fallback finding"
 }
 
+test_local_rss_ceiling_stops_a_runaway_root_and_retries_without_sources() {
+  local tmp fakebin fixture out rc log ceiling_kib=40000
+  tmp=$(fm_test_tmproot fm-lint-rss-ceiling)
+  fakebin=$(fm_fakebin "$tmp")
+  fixture="$tmp/spawn.sh"
+  log="$tmp/flags.log"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture"
+  cat > "$fakebin/shellcheck" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  exit 0
+fi
+follow=no
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+  [ "$1" != --external-sources ] || follow=yes
+  shift
+done
+printf '%s\n' "$follow" >> "$FM_TEST_FALLBACK_LOG"
+if [ "$follow" = yes ]; then
+  ballast=$(head -c 60000000 /dev/zero | tr '\0' x)
+  while :; do : "$ballast"; done
+fi
+exit 0
+SH
+  chmod +x "$fakebin/shellcheck"
+  : > "$log"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_REQUIRE_BOUNDS=0 FM_LINT_ROOT_RSS_KIB="$ceiling_kib" \
+    FM_TEST_FALLBACK_LOG="$log" "$LINT" --telemetry "$tmp/pass.tsv" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a runaway root was not stopped and retried without source following"$'\n'"$out"
+  [ "$(cat "$log")" = "$(printf 'yes\nno')" ] \
+    || fail "the runaway root did not retry once without external sources"$'\n'"$(cat "$log")"
+  assert_contains "$out" "hit the memory ceiling with --external-sources (reason=memory rc=251)" \
+    "the resident-memory ceiling was not reported as a memory failure"
+  awk -F '\t' '$1 == "end" && $3 ~ /spawn\.sh$/ && $9 == 0 && $10 == "memory-fallback" { found=1 } END { exit !found }' \
+    "$tmp/pass.roots.tsv" || fail "the stopped root was not recorded as a memory fallback"
+  pass "a local root over the resident-memory ceiling is stopped and retried without source following"
+}
+
+test_default_jobs_are_one_locally_and_two_in_ci() {
+  local tmp fakebin fixture out rc
+  tmp=$(fm_test_tmproot fm-lint-default-jobs)
+  fakebin=$(fm_fakebin "$tmp")
+  fixture="$tmp/clean.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture"
+  cat > "$fakebin/shellcheck" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+fi
+exit 0
+SH
+  chmod +x "$fakebin/shellcheck"
+  rc=0
+  out=$(env -u FM_LINT_JOBS PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' \
+    "$LINT" --telemetry "$tmp/local.tsv" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "local default-jobs lint failed"$'\n'"$out"
+  assert_grep $'jobs\t1' "$tmp/local.tsv" "a local run did not default to one worker"
+  rc=0
+  out=$(env -u FM_LINT_JOBS PATH="$fakebin:$PATH" GITHUB_ACTIONS=true CI=true \
+    "$LINT" --telemetry "$tmp/ci.tsv" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "CI default-jobs lint failed"$'\n'"$out"
+  assert_grep $'jobs\t2' "$tmp/ci.tsv" "a CI run did not default to two workers"
+  pass "lint defaults to one worker locally and two in CI"
+}
+
 test_memory_fallback_spends_only_the_remaining_root_deadline() {
   if ! fm_lint_bounds_supported; then
     pass "SKIP (host cannot enforce the bounded envelope): fallback deadline check"
@@ -2473,6 +2540,8 @@ test_worker_trees_stop_on_signal
 test_root_deadline_names_the_root_and_reaps_the_tree
 test_root_memory_limit_reports_a_named_death
 test_memory_failure_retries_without_external_sources
+test_local_rss_ceiling_stops_a_runaway_root_and_retries_without_sources
+test_default_jobs_are_one_locally_and_two_in_ci
 test_memory_fallback_spends_only_the_remaining_root_deadline
 test_memory_evidence_outranks_findings_and_signal_reasons
 test_source_excerpt_with_oom_text_stays_findings
