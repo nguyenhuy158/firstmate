@@ -158,7 +158,7 @@ In the optional Firstmate Desktop app, open **Giao việc** after restarting to 
 Choose **Đọc lại biên nhận** to reread local receipts without sending anything or contacting workers.
 Check the [desktop retry rules](docs/remote-secondmates.md#desktop-dispatch-receipts) before resending an uncertain request.
 
-Open **Dự án** in the same app to view the active home's registered projects (`data/projects.md`), register a new one, or edit an existing entry's description and handoff mode. It never deletes projects.
+Open **Dự án** in the same app to view the active home's registered projects (`data/projects.md`), register a new one (clone from GitHub, use an existing repo, or start a local-only project), or edit an existing entry's description and handoff mode. It never deletes projects.
 
 ### More backends
 
