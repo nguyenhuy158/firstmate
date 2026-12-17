@@ -1,0 +1,19 @@
+## ready check
+{"plan": {"viewer": "dev", "node": "id1", "base": "main", "methods": ["SQUASH", "MERGE"]}}
+## confirm SQUASH
+{"merged": true}
+## confirm REBASE (unsupported)
+{"error": "PR, t\u00e0i kho\u1ea3n ho\u1eb7c ph\u01b0\u01a1ng th\u1ee9c \u0111\u00e3 thay \u0111\u1ed5i. B\u1ea5m \u0110\u1ecdc l\u1ea1i tr\u01b0\u1edbc khi merge."}
+## stale head
+{"error": "PR, t\u00e0i kho\u1ea3n ho\u1eb7c ph\u01b0\u01a1ng th\u1ee9c \u0111\u00e3 thay \u0111\u1ed5i. B\u1ea5m \u0110\u1ecdc l\u1ea1i tr\u01b0\u1edbc khi merge."}
+## no permission
+{"error": "T\u00e0i kho\u1ea3n GitHub kh\u00f4ng c\u00f3 quy\u1ec1n merge."}
+## required CI failing
+{"error": "CI ch\u01b0a th\u00e0nh c\u00f4ng. Ch\u1edd ki\u1ec3m tra xong r\u1ed3i th\u1eed l\u1ea1i."}
+## unknown outcome
+{"error": "Ch\u01b0a x\u00e1c minh \u0111\u01b0\u1ee3c k\u1ebft qu\u1ea3. Ki\u1ec3m tra l\u1ea1i tr\u1ea1ng th\u00e1i PR tr\u01b0\u1edbc khi th\u1eed ti\u1ebfp."}
+## bad url
+{"error": "Kh\u00f4ng x\u00e1c minh \u0111\u01b0\u1ee3c PR. B\u1ea5m \u0110\u1ecdc l\u1ea1i \u0111\u1ec3 ki\u1ec3m tra."}
+## gh call log
+   2 MUTATION
+   7 QUERY
