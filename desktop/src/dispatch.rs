@@ -322,7 +322,8 @@ impl Dispatch {
                             ui.badge("Bị chặn").warning();
                         }
                     }
-                    if !receipt.machine.is_empty()
+                    if receipt.state != State::Held
+                        && !receipt.machine.is_empty()
                         && ui
                             .button("Kiểm tra VM")
                             .small()

@@ -73,6 +73,9 @@ class DispatchTests(unittest.TestCase):
         dispatch.maintenance.change(self.home, MACHINE, "pause")
         self.assertEqual(self.send(), dispatch.HELD)
         self.assertEqual(resume(), dispatch.HELD)
+        with patch.object(dispatch.subprocess, "run") as probe:
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.UNAVAILABLE)
+            probe.assert_not_called()
         self.assertEqual(dispatch.receipts()["receipts"], [
             {"id": FIRST, "machine": MACHINE, "state": "held"}
         ])
@@ -86,6 +89,10 @@ class DispatchTests(unittest.TestCase):
         self.assertFalse(self.sends)
         self.capacity = CAPACITY
         self.assertEqual(resume(), dispatch.SENT)
+        with patch.object(dispatch.subprocess, "run", return_value=Mock(stdout="acknowledged\n")) as probe:
+            self.assertEqual(dispatch.check_receipt(FIRST), dispatch.ACKNOWLEDGED)
+            probe.assert_called_once()
+            self.assertEqual(probe.call_args.args[0][-1], FIRST)
         self.assertEqual(resume(), dispatch.BLOCKED)
         self.assertEqual(len(self.sends), 1)
         self.assertEqual(self.sends[0][0][-2:], [FIRST, dispatch.PREFIX + TASK.decode()])
