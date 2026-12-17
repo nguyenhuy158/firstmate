@@ -71,11 +71,11 @@ cat > "$TMP_ROOT/tsconfig.json" <<'JSON'
 }
 JSON
 
-(cd "$TMP_ROOT" && pnpm add --ignore-scripts --save-exact \
+pnpm --dir "$TMP_ROOT" add --ignore-scripts --save-exact \
   "@earendil-works/pi-coding-agent@$version" \
   "@earendil-works/pi-ai@$version" \
   "@earendil-works/pi-tui@$version" \
-  typebox@1.3.27 @types/node@22.19.19 typescript@5.9.3 yaml@2.8.3)
+  typebox@1.3.27 @types/node@22.19.19 typescript@5.9.3 yaml@2.8.3
 
 node - "$TMP_ROOT" "$version" <<'JS'
 const { readFileSync } = require("node:fs");
