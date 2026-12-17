@@ -535,8 +535,8 @@ test_pr_based_dod_requires_non_draft() {
     # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
     assert_grep 'mark it ready with `gh-axi pr ready <number>`' "$brief" \
       "$mode: a draft must be marked ready before done"
-    assert_grep "If you deliberately keep the PR a draft, append \`paused" "$brief" \
-      "$mode: a deliberate draft must declare a wait instead of done"
+    assert_grep "If you deliberately keep the PR a draft, append \`blocked" "$brief" \
+      "$mode: a deliberate draft must declare a blocker instead of done"
   done
   pass "fm-brief.sh: PR-based done requires a non-draft PR; a deliberate draft declares a wait"
 }
@@ -1202,18 +1202,24 @@ test_ship_and_scout_teach_validation_round_pause() {
       FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --mode no-mistakes >/dev/null 2>&1
     fi
     brief="$home/data/$id/brief.md"
-    assert_grep "your own validation round, which you declare once just before its blocking hold" "$brief" \
-      "$kind brief did not teach workers to declare their validation-round wait before holding it"
-    assert_grep "append \`paused [wait=job] [at=<epoch>]:\` once just before its first blocking command, then stay in the command" "$brief" \
-      "$kind brief's Waiting section does not declare the validation round once and then hold it"
+    assert_grep "append \`working [at=<epoch>]:\` once just before its first blocking command, then stay in the command" "$brief" \
+      "$kind brief's Waiting section does not declare the validation round as working once and then hold it"
+    assert_no_grep "append \`paused [wait=job]" "$brief" \
+      "$kind brief still teaches workers to declare their own job as a paused wait"
+    assert_grep "Use \`paused: {why}\` only when the PR is approved" "$brief" \
+      "$kind brief does not restrict paused to an approved, gate-clean PR"
+    assert_grep "append \`working [at=<epoch>]: {job and completion condition}\` instead and never \`paused\`" "$brief" \
+      "$kind brief does not send a worker's own job wait to working"
+    assert_grep "every other wait or stall" "$brief" \
+      "$kind brief does not send every other wait to blocked"
     assert_no_grep "is not a \`paused:\` wait" "$brief" \
       "$kind brief still tells workers never to declare a wait they hold in a command"
     assert_no_grep "heavy-test slot" "$brief" \
       "$kind brief names a heavy-test slot that nothing defines"
-    assert_grep "your own validation round" "$brief" \
-      "$kind brief did not teach workers to declare their validation-round wait"
-    assert_grep 'Before ending your turn with your own background shell or monitor still running' "$brief" \
-      "$kind brief did not require declaring a background-work wait"
+    assert_grep "a long foreground command, a validation round" "$brief" \
+      "$kind brief did not teach workers to declare their validation-round wait as working"
+    assert_grep 'While waiting on your own job' "$brief" \
+      "$kind brief did not require declaring a background-work wait as working"
     assert_grep 'before waiting on your own pipeline run, a long foreground command, or your own validation round' "$brief" \
       "$kind brief did not require declaring a pipeline or foreground wait"
     assert_grep 'Firstmate may still raise one first-sight alert' "$brief" \

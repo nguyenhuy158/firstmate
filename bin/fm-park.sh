@@ -4,7 +4,7 @@
 # and clean the lane up once the merge poll sees it merged.
 #
 # Usage:
-#   fm-park.sh gate <task-id> [--expect-head <sha>]
+#   fm-park.sh gate <task-id> [--expect-head <sha>] [--require-approved]
 #   fm-park.sh park <task-id>
 #   fm-park.sh resume <task-id> --trigger <text>
 #   fm-park.sh land <task-id> [--if-eligible] [--detach]
@@ -33,6 +33,9 @@
 #     the rollup holds only checks that reported; an unreadable requirement
 #     is unclean;
 #   - no changes requested (GitHub reviewDecision; GitLab requested_changes);
+#   - with --require-approved, the PR is also approved (GitHub reviewDecision
+#     APPROVED; GitLab detailed_merge_status mergeable), which is how a declared
+#     paused: wait is told apart from a stuck lane (bin/fm-classify-lib.sh);
 #   - zero unresolved review threads, all of them read (a failed GitLab
 #     discussions read counts as not all read);
 #   - automated reviewers settled: every reviewer bot that has ever posted on
@@ -184,6 +187,7 @@ TEARDOWN_BIN="${FM_PARK_TEARDOWN_BIN:-$SCRIPT_DIR/fm-teardown.sh}"
 CREW_STATE_BIN="${FM_PARK_CREW_STATE_BIN:-$SCRIPT_DIR/fm-crew-state.sh}"
 QUIET_SECS=${FM_PARK_QUIET_SECS:-900}
 READ_SECS=${FM_PARK_READ_SECS:-15}
+GATE_REQUIRE_APPROVED_FLAG=--require-approved
 ACTION_SECS=${FM_PARK_ACTION_SECS:-900}
 TICK_SECS=${FM_PARK_TICK_SECS:-180}
 for v in "$QUIET_SECS" "$READ_SECS" "$ACTION_SECS" "$TICK_SECS"; do
@@ -353,6 +357,7 @@ GITHUB_NORMALIZE='
       ci_done_at: ([$r.contexts.nodes[]? | (.completedAt // .createdAt)] | map(select(. != null)) | max),
       pushed_at: ([$c.checkSuites.nodes[]?.createdAt | select(. != null)] | min // $c.committedDate),
       changes_requested: ($p.reviewDecision == "CHANGES_REQUESTED"),
+      approved: ($p.reviewDecision == "APPROVED"),
       threads_unresolved: ([$p.reviewThreads.nodes[] | select(.isResolved | not)] | length),
       threads_complete: ($p.reviewThreads.totalCount <= ($p.reviewThreads.nodes | length)),
       comments_complete: (($p.comments.totalCount // -1) <= ($p.comments.nodes | length)
@@ -397,6 +402,7 @@ GITLAB_NORMALIZE='
       ci_done_at: ($hp.finished_at // null),
       pushed_at: ($hp.created_at // null),
       changes_requested: ($s == "requested_changes"),
+      approved: ($s == "mergeable"),
       threads_unresolved: ([$d[].notes[]? | select(.resolvable == true and .resolved != true)] | length),
       threads_complete: (.[2] == true),
       comments_complete: true,
@@ -505,6 +511,7 @@ GATE_PROGRAM="$JQ_TIME"'
        elif ($s.required_missing | length) > 0 then "required check(s) \($s.required_missing | join(", ")) have not reported on head \($s.head[0:12])"
        else empty end),
       (if $s.changes_requested then "changes are requested" else empty end),
+      (if $require_approved and ($s.approved | not) then "the PR is not approved" else empty end),
       (if $s.threads_unresolved > 0 then "\($s.threads_unresolved) review thread(s) unresolved" else empty end),
       (if ($s.threads_complete | not) then "review threads could not all be read" else empty end),
       (if ($s.comments_complete | not) then "review comments could not all be read" else empty end),
@@ -533,15 +540,15 @@ TRIGGER_PROGRAM="$JQ_TIME"'
 
 # gate_eval <id> <expect-head> prints the gate result JSON; returns 1 when the
 # forge cannot be read.
-gate_eval() {  # <id> <expect-head>
-  local id=$1 expect=$2 pr snap bots
+gate_eval() {  # <id> <expect-head> [require-approved]
+  local id=$1 expect=$2 require_approved=${3:-false} pr snap bots
   pr=$(fm_meta_get "$STATE/$id.meta" pr)
   [ -n "$pr" ] || return 1
   snap=$(snapshot "$pr" --required) || return 1
   [ -n "$snap" ] || return 1
   bots=$(review_bots_json) || return 1
   printf '%s' "$snap" | jq -c --argjson now "$(date +%s)" --argjson quiet "$QUIET_SECS" \
-    --arg expect "$expect" --argjson bots "$bots" "$GATE_PROGRAM"
+    --arg expect "$expect" --argjson bots "$bots" --argjson require_approved "$require_approved" "$GATE_PROGRAM"
 }
 
 gate_print() {  # <gate-json>; returns 0 clean, 3 unclean
@@ -554,15 +561,22 @@ gate_print() {  # <gate-json>; returns 0 clean, 3 unclean
 }
 
 cmd_gate() {
-  local id=${1-} expect='' result
-  task_id_ok "$id" || die "usage: fm-park.sh gate <task-id> [--expect-head <sha>]" 2
+  local id=${1-} expect='' require_approved=false result
+  task_id_ok "$id" || die "usage: fm-park.sh gate <task-id> [--expect-head <sha>] [$GATE_REQUIRE_APPROVED_FLAG]" 2
   shift
-  if [ "${1-}" = --expect-head ]; then
-    expect=${2-}
-    fm_pr_head_valid "$expect" || die "--expect-head needs a full commit sha" 2
-  fi
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --expect-head)
+        expect=${2-}
+        fm_pr_head_valid "$expect" || die "--expect-head needs a full commit sha" 2
+        shift 2 || shift
+        ;;
+      "$GATE_REQUIRE_APPROVED_FLAG") require_approved=true; shift ;;
+      *) die "unknown gate argument: $1" 2 ;;
+    esac
+  done
   [ -f "$STATE/$id.meta" ] || die "no task record for $id"
-  result=$(gate_eval "$id" "$expect") || die "could not read the PR for $id from its forge"
+  result=$(gate_eval "$id" "$expect" "$require_approved") || die "could not read the PR for $id from its forge"
   gate_print "$result"
 }
 
@@ -845,7 +859,7 @@ watch_unparked() {  # <id>
   idle_secs=$(step_secs "$READ_SECS") || return 0
   fm_run_timed "$idle_secs" "$SCRIPT_DIR/fm-park.sh" idle-check "$id" >/dev/null 2>&1 || return 0
   result=$(printf '%s' "$snap" | jq -c --argjson now "$(date +%s)" --argjson quiet "$QUIET_SECS" \
-    --arg expect "" --argjson bots "$(review_bots_json)" "$GATE_PROGRAM") || return 0
+    --arg expect "" --argjson bots "$(review_bots_json)" --argjson require_approved false "$GATE_PROGRAM") || return 0
   [ "$(printf '%s' "$result" | jq -r .clean)" = true ] || return 0
   action_start "$id" park
 }

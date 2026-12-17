@@ -448,6 +448,18 @@ test_crew_absorb_class_classifier() {
   [ "$(crew_absorb_class a)" = paused ] || fail "declared pause not classed paused"
   crew_is_paused a || fail "crew_is_paused did not recognize a paused verdict"
   ! crew_is_provably_working a || fail "a paused crew was treated as provably working"
+  FM_FAKE_PARK_GATE_EXIT=3 crew_absorb_class a > "$dir/blocked.class"
+  [ "$(cat "$dir/blocked.class")" = blocked ] || fail "pause on an unapproved or unclean PR not classed blocked: $(cat "$dir/blocked.class")"
+  ! FM_FAKE_PARK_GATE_EXIT=3 crew_is_paused a || fail "crew_is_paused absorbed a pause that failed the merge-ready gate"
+  FM_FAKE_PARK_GATE_EXIT=1 crew_absorb_class a > "$dir/blocked.class"
+  [ "$(cat "$dir/blocked.class")" = blocked ] || fail "pause with an unreadable PR not classed blocked"
+  mkdir -p "$dir/state"
+  printf 'kind=secondmate\n' > "$dir/state/mate.meta"
+  FM_FAKE_PARK_GATE_EXIT=3 STATE="$dir/state" crew_absorb_class mate > "$dir/mate.class"
+  [ "$(cat "$dir/mate.class")" = paused ] || fail "secondmate pause was gated on a PR"
+  : > "$dir/state/lane.review-park"
+  FM_FAKE_PARK_GATE_EXIT=3 STATE="$dir/state" crew_absorb_class lane > "$dir/lane.class"
+  [ "$(cat "$dir/lane.class")" = paused ] || fail "lane parked on review was classed blocked"
   FM_FAKE_CREW_STATE='state: working · source: status-log · working: compiling'
   [ "$(crew_absorb_class a)" = none ] || fail "stale working: status-log classed absorbable"
   FM_FAKE_CREW_STATE='state: unknown · source: none · worktree gone'
@@ -455,7 +467,7 @@ test_crew_absorb_class_classifier() {
   ! crew_is_paused a || fail "unknown crew classed paused"
   [ "$(crew_absorb_class "")" = none ] || fail "empty id not classed none"
   unset FM_FAKE_CREW_STATE
-  pass "crew_absorb_class: working/paused/none from one read; crew_is_paused and crew_is_provably_working agree"
+  pass "crew_absorb_class: working/paused/blocked/none from one read; crew_is_paused and crew_is_provably_working agree"
 }
 
 # The wedge detector's third liveness input: writes inside the crew's own recorded
