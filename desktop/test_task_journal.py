@@ -89,6 +89,16 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(result[0]["attempt"], 2)
         self.assertEqual(result[1]["duration"], 1)
 
+    def test_attempt_number_survives_history_window(self):
+        self.read(0, task(0))
+        self.read(20, task(20, SHARED))
+        for index in range(journal.HISTORY_LIMIT - 1):
+            other = task(30, events=[(t.WORKING, 30)])
+            other["id"] = "filler-%d" % index
+            self.read(30 + index, other)
+        shown = [e for e in self.read(900)["events"] if e["id"] == "search"]
+        self.assertEqual([e["attempt"] for e in shown], [2])
+
     def test_missing_or_skewed_stamps_never_imply_duration(self):
         events = [(t.WORKING, 100), (t.DONE, 80)]
         report = self.read(105, task(105, state=t.DONE, events=events))
@@ -133,7 +143,10 @@ class JournalTest(unittest.TestCase):
             (home / "state").mkdir()
             (home / "config").mkdir()
             (home / journal.CONFIG).write_text("120")
-            with patch("task_journal.time.time", return_value=BASE), patch("pathlib.Path.home", return_value=home):
+            with (
+                patch("task_journal.time.time", return_value=BASE),
+                patch("pathlib.Path.home", return_value=home),
+            ):
                 result = journal.capture(
                     home, {MINI: {"online": True}}, {MINI: [task(0)]}
                 )

@@ -53,6 +53,19 @@ class TaskTest(unittest.TestCase):
         self.assertEqual(len(rows), len({row["id"] for row in rows}))
         return {row["id"]: row for row in rows}
 
+    def test_latest_event_is_newest_stamp_not_listed_last(self):
+        (self.state / "task-1.status").write_text("paused [at=1700000030]: note\n")
+        self.summary["queued"] = [
+            {"id": "task-1", "decision_epoch": 1700000100, "retry_epoch": 1700000050}
+        ]
+        row = self.local_rows()["task-1"]
+        self.assertEqual(row["event"], "needs-decision")
+        self.assertEqual(row["updated"], "2023-11-14 22:15 UTC")
+        self.assertEqual(
+            [stamp for _, stamp in row["timeline"]],
+            [1700000030, 1700000050, 1700000100],
+        )
+
     def test_states_details_and_sanitized_log(self):
         (self.state / "task-1.meta").write_text("branch=feat/catalog\n")
         (self.state / "task-1.status").write_text(

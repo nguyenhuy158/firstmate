@@ -146,7 +146,7 @@ def timeline(home, task, row, local):
             stamp = STAMP.search(event[0])
             epoch = int(stamp[1]) if stamp else 0
             events.append((event[1], epoch if timestamp(epoch) else 0))
-    return list(dict.fromkeys(events))[-HISTORY_LIMIT:]
+    return sorted(dict.fromkeys(events), key=lambda item: item[1])[-HISTORY_LIMIT:]
 
 
 def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[dict]:
