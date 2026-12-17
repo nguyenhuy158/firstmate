@@ -1,0 +1,13 @@
+retry50<decision100: ([('needs-decision', 1700000100), ('retry', 1700000050)], False)
+skew received<assigned: ([('assigned', 1700000200), ('received', 1700000100)], True)
+Traceback (most recent call last):
+  File "<stdin>", line 11, in <module>
+  File "<stdin>", line 8, in tl
+  File "{run-worktree}/desktop/tasks.py", line 149, in timeline
+    lines = local_read(home, Path(STATE_DIR) / (task + STATUS)).splitlines()
+            ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/desktop/tasks.py", line 98, in local_read
+    path = home / relative
+           ~~~~~^~~~~~~~~~
+TypeError: unsupported operand type(s) for /: 'NoneType' and 'PosixPath'
+mixed: ([('working', 1700000200), ('done', 1700000300)], False)
