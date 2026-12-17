@@ -298,7 +298,8 @@ class DispatchTests(unittest.TestCase):
 
     def test_remote_receipt_uses_saved_route_without_sending(self):
         self.assertEqual(self.send(), dispatch.SENT)
-        before = (self.meta.parent / dispatch.DB).read_bytes()
+        database = dispatch.receipt_database(self.home)
+        before = database.read_bytes()
         with patch.object(dispatch.subprocess, "run", return_value=Mock(stdout="acknowledged\n")) as run:
             reply = dispatch.main([dispatch.CHECK_RECEIPT, FIRST], BytesIO())
         self.assertEqual(reply, {"state": dispatch.ACKNOWLEDGED})
@@ -307,7 +308,8 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(command, [self.home / "bin/fm-on.sh", "--expect-route",
                                    "mini", "/repo", "/mate", MACHINE,
                                    "fm-remote-secondmate-receipt.sh", MACHINE, FIRST])
-        self.assertEqual((self.meta.parent / dispatch.DB).read_bytes(), before)
+        self.assertEqual(database.read_bytes(), before)
+        self.assertFalse((self.meta.parent / dispatch.DB).exists())
 
     def test_remote_receipt_rejects_changed_route_and_untrusted_output(self):
         self.assertEqual(self.send(), dispatch.SENT)

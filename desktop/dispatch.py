@@ -335,10 +335,10 @@ def check_receipt(delivery):
     if not home.is_absolute() or not ID.fullmatch(delivery):
         return UNAVAILABLE
     home = home.resolve()
-    database = home / tasks.STATE_DIR / DB
-    if database.resolve() != database or not database.is_file():
-        return UNAVAILABLE
     try:
+        database = receipt_database(home)
+        if not database.is_file():
+            return UNAVAILABLE
         with closing(sqlite3.connect(database.as_uri() + READ_ONLY, uri=True)) as db:
             saved = db.execute(FIND_RECEIPT_ROUTE, (delivery,)).fetchone()
         if not saved:
