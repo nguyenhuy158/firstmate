@@ -700,6 +700,7 @@ mod tests {
             ("narrow", Page::Fleet),
         ] {
             app.page = page;
+            app.controls = Controls::default();
             if matches!(name, "pr-description" | "pr-diff" | "pr-split") {
                 app.health.reader =
                     pr_reader::fixture(name != "pr-description", name == "pr-split");
@@ -738,10 +739,14 @@ mod tests {
                 app.controls.slots = slots::fixture();
             }
             if name == "checks" {
-                app.controls.slots = slots::Slots::default();
                 app.controls.checks = healthcheck::fixture();
             }
-            let size = if name == "narrow" { MINIMUM } else { WINDOW };
+            const BOARD_CAPTURE_HEIGHT: i32 = 1360;
+            let size = match name {
+                "narrow" => MINIMUM,
+                "kanban" | "timeline" | "scoped" => (WINDOW.0, BOARD_CAPTURE_HEIGHT),
+                _ => WINDOW,
+            };
             let mut frame = cpui::Offscreen::new(size.0 as f32, size.1 as f32, 1.0).unwrap();
             let mut context = cpui::Context::new(Theme::dark());
             context.frame(&mut frame, &mut app);
