@@ -36,8 +36,7 @@ For larger fleets, you can opt in to persistent secondmates: second mates that a
 firstmate is not a model, not a harness, not a skill, not an MCP server, and not a CLI.
 firstmate is an agent distro for running a crew of agents.
 An agent distro is a portable directory of instructions, skills, tooling, policies, and state conventions that turns a general-purpose agent into a specialized one.
-The desktop app is optional for terminal users.
-The cloned repo is the distro - `AGENTS.md`, bundled firstmate skills, and helper scripts that any terminal coding agent can follow.
+There is no app to install: the cloned repo is the distro - `AGENTS.md`, bundled firstmate skills, and helper scripts that any terminal coding agent can follow.
 Launching a supported harness inside it for your primary session instantiates your first mate - and makes you the captain.
 
 ## Features
@@ -144,21 +143,6 @@ Pi's `/supervision-model` command pins a cheaper model and a shallower reasoning
 
 > alright merge it
 ```
-
-In Firstmate Desktop, choose **Đọc PR** in **PR Health** or **Park on review**. Paste a GitHub pull request URL into **Đọc từ liên kết** to read a PR without registering it. **Mô tả** shows the original description and **Diff** shows changes by file. Choose **Song song** for numbered old and new lines or **Xếp chồng** for the unified patch. Switching views reuses the current file. GitHub can omit patches for binary or very large files.
-
-**Cài đặt → Cache PR** shows the number of cached PR files and their combined size. Choose **Đo lại** to refresh the measurement.
-Desktop stores its preferences, PR cache, per-home dispatch receipts and update staging files in `~/.config/firstmate`. When first needed, it copies existing preferences, valid cache entries and receipt history from their former locations. The old copies remain available for recovery. Shared worker data stays in the selected Firstmate home.
-
-The CI badge stays green when only optional checks fail. Failed required checks block merging. When the badge shows **Có thể merge**, choose **Merge PR** to check the live GitHub account, write permission, CI, reviews and unresolved discussions. Verify the destination branch and commit, choose a method the repository allows, then select **Xác nhận merge** or **Hủy**. Firstmate checks again and submits the exact head SHA. If the result is uncertain, use **Đọc lại** to check GitHub before another attempt.
-
-The reader checks the active GitHub account before using a local copy. **Đọc lại** bypasses the five-minute cache. The app keeps up to 24 private files under `~/.config/firstmate/cache/pr-reader`, keyed by account, Firstmate home and PR. Each file holds up to 1 MiB of plain text, including private code if viewed. Expired entries are ignored after seven days and pruned on writes.
-
-In the optional Firstmate Desktop app, open **Giao việc** after restarting to see the selected home's dispatch receipts under **Biên nhận gửi**.
-Choose **Đọc lại biên nhận** to reread local receipts without sending anything or contacting workers.
-Check the [desktop retry rules](docs/remote-secondmates.md#desktop-dispatch-receipts) before resending an uncertain request.
-
-Open **Dự án** in the same app to view the active home's registered projects (`data/projects.md`), register a new one (clone from GitHub, use an existing repo, or start a local-only project), or edit an existing entry's description and handoff mode. It never deletes projects.
 
 ### More backends
 
@@ -284,3 +268,41 @@ MIT - see [LICENSE](LICENSE).
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=kunchenguid/firstmate&type=date&legend=top-left" />
  </picture>
 </a>
+
+## Firstmate Desktop
+
+The desktop app is optional for terminal users.
+
+In Firstmate Desktop, choose **Đọc PR** in **PR Health** or **Park on review**.
+Paste a GitHub pull request URL into **Đọc từ liên kết** to read a PR without registering it.
+**Mô tả** shows the original description and **Diff** shows changes by file.
+Choose **Song song** for numbered old and new lines or **Xếp chồng** for the unified patch.
+Switching views reuses the current file.
+GitHub can omit patches for binary or very large files.
+
+**Cài đặt → Cache PR** shows the number of cached PR files and their combined size.
+Choose **Đo lại** to refresh the measurement.
+Desktop stores its preferences, PR cache, per-home dispatch receipts and update staging files in `~/.config/firstmate`.
+When first needed, it copies existing preferences, valid cache entries and receipt history from their former locations.
+The old copies remain available for recovery.
+Shared worker data stays in the selected Firstmate home.
+
+The CI badge stays green when only optional checks fail.
+Failed required checks block merging.
+When the badge shows **Có thể merge**, choose **Merge PR** to check the live GitHub account, write permission, CI, reviews and unresolved discussions.
+Verify the destination branch and commit, choose a method the repository allows, then select **Xác nhận merge** or **Hủy**.
+Firstmate checks again and submits the exact head SHA.
+If the result is uncertain, use **Đọc lại** to check GitHub before another attempt.
+
+The reader checks the active GitHub account before using a local copy.
+**Đọc lại** bypasses the five-minute cache.
+The app keeps up to 24 private files under `~/.config/firstmate/cache/pr-reader`, keyed by account, Firstmate home and PR.
+Each file holds up to 1 MiB of plain text, including private code if viewed.
+Expired entries are ignored after seven days and pruned on writes.
+
+In the optional Firstmate Desktop app, open **Giao việc** after restarting to see the selected home's dispatch receipts under **Biên nhận gửi**.
+Choose **Đọc lại biên nhận** to reread local receipts without sending anything or contacting workers.
+Check the [desktop retry rules](docs/remote-secondmates.md#desktop-dispatch-receipts) before resending an uncertain request.
+
+Open **Dự án** in the same app to view the active home's registered projects (`data/projects.md`), register a new one (clone from GitHub, use an existing repo, or start a local-only project), or edit an existing entry's description and handoff mode.
+It never deletes projects.
