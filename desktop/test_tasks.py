@@ -77,6 +77,15 @@ class TaskTest(unittest.TestCase):
         ]
         self.assertTrue(self.local_rows()["task-1"]["skewed"])
 
+    def test_retry_decision_and_reassign_are_not_skew(self):
+        self.summary["queued"] = [
+            {"id": "task-1", "retry_epoch": 1700000050, "decision_epoch": 1700000100},
+            {"id": "docs", "started_epoch": 1700000200, "assigned_epoch": 1700000300},
+        ]
+        rows = self.local_rows()
+        self.assertFalse(rows["task-1"]["skewed"])
+        self.assertFalse(rows["docs"]["skewed"])
+
     def test_states_details_and_sanitized_log(self):
         (self.state / "task-1.meta").write_text("branch=feat/catalog\n")
         (self.state / "task-1.status").write_text(

@@ -71,6 +71,7 @@ MILESTONES = {
     "retry_epoch": RETRY,
     "completed_epoch": DONE,
 }
+HANDOFF = (CREATED, ASSIGNED, RECEIVED)
 GROUPS = (
     (LANDED, DONE),
     (QUEUED, QUEUED),
@@ -142,7 +143,8 @@ def timeline(home, task, row, local):
         epoch = row.get(key)
         if key in row:
             events.append((verb, epoch if timestamp(epoch) else 0))
-    milestones = list(events)
+    handoff = [event for event in events if event[0] in HANDOFF]
+    milestones = len(events)
     if local:
         lines = local_read(home, Path(STATE_DIR) / (task + STATUS)).splitlines()
         for line in lines:
@@ -152,8 +154,8 @@ def timeline(home, task, row, local):
             stamp = STAMP.search(event[0])
             epoch = int(stamp[1]) if stamp else 0
             events.append((event[1], epoch if timestamp(epoch) else 0))
-    statuses = events[len(milestones) :]
-    skewed = not (in_order(milestones) and in_order(statuses))
+    statuses = events[milestones:]
+    skewed = not (in_order(handoff) and in_order(statuses))
     return list(dict.fromkeys(events))[-HISTORY_LIMIT:], skewed
 
 
