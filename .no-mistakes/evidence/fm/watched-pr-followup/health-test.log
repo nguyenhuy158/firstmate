@@ -1,0 +1,26 @@
+FM_TEST_BEGIN 2026-12-17T03:41:13Z tests/fm-pr-health.test.sh family=pr-forge expected_gate_skip=none
+ok - any-failure off keeps today's required-check rule
+ok - any-failure confirms on the next pass and holds a label-gated check
+ok - a failure that clears before the next pass does not wake
+ok - approved and green stays off without its file
+ok - approved and green reports once per commit and does not merge
+ok - stale-review off keeps the author-action line
+ok - a stale change request waits on the reviewer
+ok - a merged or closed PR is named once and then not read again
+ok - only a PR seen open with the flag on is named when it becomes final
+ok - open_seen does not survive a poll with the flag off
+ok - maintainer-gated CI, required approval and author action notify distinctly once
+ok - pending review requests imply recorded human approval
+ok - a PR with more than a page of pending review requests is recorded as awaiting review
+ok - check suites beyond the first page are read and classified
+ok - a check-suite list beyond the page bound stays unsettled and is retried
+ok - notifications trigger reads of owned PRs, unchanged feeds read nothing, the poll stays the fallback
+ok - notifications at the saved timestamp remain eligible
+ok - an event read that did not settle is retried on the next pass
+ok - a busy feed whose page reaches back past the cursor reads only the notified PR
+ok - unknown mergeability is re-read next pass while a confirmed conflict is not
+ok - an interrupted pass leaves its notified PRs pending
+ok - a full notification page forces a full read and still advances the cursor
+ok - UNKNOWN then DIRTY wakes once
+ok - DIRTY seen again at the same commits wakes nothing
+ok - a conflict notifies once per latest commit despite recovery or base movement
