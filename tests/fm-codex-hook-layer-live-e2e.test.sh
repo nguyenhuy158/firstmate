@@ -872,6 +872,11 @@ TOML
   done
 )
 
+(
+  fm_live_gate default-on FM_CODEX_LIFECYCLE_LIVE tmux
+  python3 "$ROOT/tests/codex-lifecycle-live.py" "$ROOT" "$TMP_ROOT/lifecycle" || fail "codex $CODEX_VERSION: worker lifecycle failed"
+) || exit $?
+
 test_installed_codex_hook_screens_are_not_composers || exit $?
 test_installed_codex_still_reports_the_hook_feature
 test_installed_codex_accepts_requested_hook_disablement_for_the_captured_crewmate_launch

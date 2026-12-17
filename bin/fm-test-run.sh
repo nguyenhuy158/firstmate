@@ -1421,6 +1421,10 @@ families_for_changed_path() {
     bin/fm-claude-account-quota.sh)
       printf '%s\n' "__script__:fm-claude-account-quota.test.sh"
       ;;
+    bin/fm-codex-lifecycle.py|tests/codex-lifecycle.py|tests/codex-lifecycle-live.py)
+      printf '%s\n' "__script__:fm-busy-state.test.sh"
+      printf '%s\n' "__script__:fm-codex-hook-layer-live-e2e.test.sh"
+      ;;
     bin/fm-codex-account-quota.sh)
       printf '%s\n' "__script__:fm-codex-account-quota.test.sh"
       ;;

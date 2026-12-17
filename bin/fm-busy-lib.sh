@@ -150,14 +150,6 @@
 # cleared. See fm_busy_cursor_turn_state for the fold. Cursor's rendered
 # `ctrl+c to stop` footer is deliberately not a state source here.
 #
-# Codex negotiation (fm_busy_codex_appserver_observable,
-# fm_busy_codex_hooks_verified): the approved contract prefers Codex's
-# app-server turn lifecycle with capability negotiation, and sanctions its
-# stable lifecycle hooks as the intermediate. Neither is usable on the
-# installed binary, so Codex classifies unknown codex-unverified rather than
-# falling back to idle, and fm-spawn installs no Codex busy wiring.
-# docs/verification/supervision.md owns the evidence for both probes.
-#
 # Sourcing: set -u and set -e safe; no subshell-unfriendly globals.
 
 FM_BUSY_LIB_VERSION=v1
@@ -199,23 +191,10 @@ fm_busy_codex_appserver_observable() {
   return 1
 }
 
-# fm_busy_codex_hooks_verified: the sanctioned intermediate - Codex's stable
-# hooks engine (UserPromptSubmit to open a turn, Stop and SessionEnd to close
-# it). Returns 0 only once those hooks are live-verified to fire for a
-# firstmate-launched worker. codex-cli 0.145.0 verdict (live, 2026-07-28):
-# NOT verified. Firstmate-written project hooks under <worktree>/.codex/
-# never fired in an interactive pane whose directory trust was granted, nor
-# under `codex exec`, in either case with --dangerously-bypass-hook-trust,
-# while global hooks fired in the same runs. Codex additionally exposes no
-# StopFailure hook, so an API-error turn end would need separate coverage
-# even after the discovery problem is solved.
 fm_busy_codex_hooks_verified() {
-  return 1
+  python3 "$(dirname "${BASH_SOURCE[0]}")/fm-codex-lifecycle.py" supported >/dev/null 2>&1
 }
 
-# fm_busy_codex_semantic_source: 0 when ANY verified Codex semantic source
-# exists. fm-spawn arms and wires Codex only behind this gate, and the
-# classifier reports unknown codex-unverified until it opens.
 fm_busy_codex_semantic_source() {
   fm_busy_codex_appserver_observable || fm_busy_codex_hooks_verified
 }
@@ -341,7 +320,7 @@ fm_busy_sources_for_harness() {  # <harness>
     claude*) adapter=claude-hook ;;
     codex*)
       fm_busy_codex_semantic_source || { printf ''; return 0; }
-      adapter='codex-hook codex-appserver'
+      adapter=codex-hook
       ;;
     opencode*) adapter=opencode-plugin ;;
     gemini*) adapter=gemini-hook ;;
@@ -1171,10 +1150,8 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [
       fi
       ;;
     codex*)
-      if ! fm_busy_codex_semantic_source; then
-        printf 'unknown codex-unverified'
-        return 0
-      fi
+      python3 "$(dirname "${BASH_SOURCE[0]}")/fm-codex-lifecycle.py" classify "$state" "$id" 2>/dev/null || printf 'unknown codex-unverified'
+      return 0
       ;;
     cursor*)
       # Semantic, on demand: fold this task's bound conversation transcript. A

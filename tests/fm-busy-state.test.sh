@@ -576,8 +576,6 @@ test_codex_unverified_gate() {
   "$EV" apply "$state" t1 busy --gen "$gen" --source codex-hook --event user-prompt-submit
   out=$(fm_busy_classify tmux w1 codex t1 "$state")
   [ "$out" = "unknown codex-unverified" ] || fail "unverified codex must classify unknown, got '$out'"
-  [ -z "$(fm_busy_sources_for_harness codex)" ] \
-    || fail "codex must trust no semantic source until one is verified"
   pass "codex classifies unknown until a semantic source passes its verification gate"
 }
 
@@ -880,5 +878,7 @@ test_herdr_native_busy_only
 test_tern_native_busy_only
 test_record_read_leaves_caller_shell_intact
 test_boolean_view_never_promotes_unknown
+
+python3 "$ROOT/tests/codex-lifecycle.py" "$ROOT" "$TMP_ROOT/codex-lifecycle" || fail "Codex lifecycle regressions failed"
 
 echo "all fm-busy-state tests passed"

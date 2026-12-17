@@ -3821,6 +3821,50 @@ The full run's native Ahoy cases depend on the model's own choices and failed wi
 A real `bin/fm-spawn.sh --scout --harness opencode --model opencode-go/deepseek-v4.1-flash` in a private tmux server recorded `opencode_version=1.18.20` (and `1.18.31` on the second release), launched the worker as `opencode --model opencode-go/deepseek-v4.1-flash --prompt <brief>` with no `--standalone`, and the worker answered its brief.
 `bin/fm-control.sh <task> exit` then resolved the typed `/exit` from that recorded major and returned both panes to the shell.
 
+## Codex worker lifecycle
+
+Verified on 2026-12-17 with `codex-cli 0.177.4`, using the real TUI in private tmux sockets and a loopback Responses fixture with no external model, credentials, or tools.
+The hc and other pane backends consume the same `fm_busy_classify` result; T3 retains its native authority, while primary and secondmate Stop hooks are unchanged.
+Other harnesses retain their existing adapter sources.
+`bin/fm-codex-lifecycle.py` owns the worker hook capability check, payload binding, and command interface; `bin/fm-busy-event.sh` remains the only busy-record writer.
+
+Only the verified release is admitted.
+Preparation inspects the selected account's hooks with a private stdio app-server, installs invocation-local hooks, trusts only those generated commands for that invocation, disables already-reviewed foreign hooks for that invocation, and reads the effective hooks back.
+Unreviewed foreign hooks or managed hooks refuse preparation rather than bypassing policy or a trust prompt.
+No global or project hook/trust settings are changed, and refusal retains the disabled-hook launch with unknown state.
+
+`SessionStart` binds the generation to a hashed session identity and the launch worktree.
+`UserPromptSubmit` opens a hashed turn identity; model request hooks retain busy during request processing, and only a successful request followed by the matching non-continuing `Stop` produces idle.
+Interrupt, session end, failed requests, malformed payloads, mismatched identities and missing records cannot provide idle evidence.
+Every event first invalidates prior evidence under the task lock, so an interrupted hook writer cannot leave the previous idle observation authoritative.
+An idle observation expires after five minutes; a new incarnation rejects events carrying the previous generation.
+A status `done` line and the notification marker are never idle evidence.
+All existing review-park readiness, unanswered-decision, composer and validation guards remain in force.
+
+Refresh through the token-free live guard:
+
+```sh
+bash bin/fm-test-run.sh tests/fm-codex-hook-layer-live-e2e.test.sh
+```
+
+The focused live helper was run with a temporary lab directory:
+
+```sh
+python3 tests/codex-lifecycle-live.py "$PWD" "$LAB/lifecycle"
+```
+
+Exact lifecycle output:
+
+```text
+ok - codex-cli 0.177.4: isolated TUI completed: busy -> idle codex-hook; unrelated hooks disabled, operator config unchanged
+ok - codex-cli 0.177.4: isolated TUI interrupted: busy -> unknown codex-hook; unrelated hooks disabled, operator config unchanged
+ok - codex-cli 0.177.4: isolated TUI failed: busy -> unknown codex-hook; unrelated hooks disabled, operator config unchanged
+```
+
+The fixture compares parsed configuration, preserving hook, trust, permission and all other settings exactly except proven native UI persistence at `tui.screen_reader_detection_done` and `tui.model_availability_nux.gpt-6.1-sol`.
+It also proves an unreviewed foreign hook refuses preparation and a reviewed foreign hook never executes.
+Portable state-machine regressions run inside `tests/fm-busy-state.test.sh`; native park regressions remain in `tests/fm-codex-stop-park.test.sh`.
+
 ## Native Codex supervision park
 
 Verified on 2026-10-19 with `codex-cli 0.163.0` on macOS arm64 in an isolated named Herdr lab.

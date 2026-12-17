@@ -3020,25 +3020,6 @@ launch_template() {
     # naming it is passed. A record that cannot be published stops the spawn.
     printf '%s' '__MODELFLAG____EFFORTFLAG____BRIEFDOORBELL__'
     ;;
-  # --disable hooks (equivalent to -c features.hooks=false) requests that codex
-  # turn its whole lifecycle-hook layer off for CREWMATE and SCOUT launches only.
-  # Without it a crewmate launch parks forever on codex's hook-trust modal
-  # ("N hooks are new or changed"), whose selection sits on "Review hooks" -
-  # neither trusting nor declining. Firstmate's key plane carries Enter, Escape
-  # and Ctrl-C with no arrow navigation, so the selection cannot be moved, and
-  # pre-accepting the prompt by writing codex's own trust store would manufacture
-  # an operator consent that was never given. The hooks it asks about are the
-  # OPERATOR's machine-level ~/.codex/hooks.json plus any project-local
-  # .codex/hooks.json, and a crewmate needs none of them: its turn-end signal is
-  # the -c notify= program on this same launch (verified still firing with hooks
-  # disabled, codex-cli 0.151.0), and firstmate's own .codex/hooks.json registers
-  # PRIMARY-session infrastructure that already stands down in a child worktree.
-  # This is the opposite of --dangerously-bypass-hook-trust, which RUNS untrusted
-  # hooks; when honored, disabling the feature runs none of them and leaves the
-  # operator's ~/.codex untouched. An unknown feature name is a hard codex error, so a future
-  # release that drops this flag stops the launch rather than silently restoring
-  # the modal. A managed policy can override the requested disablement, so its
-  # effective hook state is not guaranteed.
   # --approve-for-me uses Codex's automatic approval review with its workspace-write
   # sandbox. When selected, it replaces complete bypass because managed settings
   # can override its approval component while accepting the sandbox bypass. The
@@ -3053,7 +3034,7 @@ launch_template() {
     if [ "$kind" = secondmate ]; then
       printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
     else
-      printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ --disable hooks -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+      printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ __CODEXLIFECYCLE__ -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
     fi
     ;;
   opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}__EFFORTFLAG__}'\'' __OPENCODEBIN__ __MODELFLAG__--prompt "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
@@ -6782,14 +6763,28 @@ if [ "$KIND" = secondmate ]; then
   fi
 fi
 BUSY_GEN=
-  case "$WIRING_HARNESS" in
-  codex*)
-    if fm_busy_codex_semantic_source; then
-      echo "error: codex semantic busy-state wiring is not implemented; extend the probe only together with verified wiring" >&2
-      exit 1
+CODEX_LIFECYCLE_DISABLED='--disable hooks'
+CODEX_LIFECYCLE_SCRIPT="$FM_ROOT/bin/fm-codex-lifecycle.py"
+CODEX_LIFECYCLE_FLAGS=$CODEX_LIFECYCLE_DISABLED
+if [ "$WIRING_HARNESS" = codex ] && [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" -eq 0 ] && [ "$BACKEND" != t3code ]; then
+  BUSY_GEN=$("$FM_ROOT/bin/fm-busy-event.sh" arm "$STATE_REAL" "$ID") || exit 1
+  if CODEX_LIFECYCLE_FLAGS=$(
+    if [ -n "$WORKER_ACCOUNT" ]; then
+      if [ -n "$WORKER_ACCOUNT_ROOT" ]; then
+        export CODEX_HOME=$WORKER_ACCOUNT_ROOT
+      else
+        unset CODEX_HOME
+      fi
     fi
-    ;;
-  esac
+    python3 "$CODEX_LIFECYCLE_SCRIPT" prepare "$STATE_REAL" "$ID" "$BUSY_GEN" "$WT"
+  ); then
+    [ "$RELAUNCH" -ne 1 ] || RELAUNCH_REPLACEMENT_BUSY_GEN=$BUSY_GEN
+  else
+    "$FM_ROOT/bin/fm-busy-event.sh" retire "$STATE_REAL" "$ID" --gen "$BUSY_GEN" || exit 1
+    BUSY_GEN=
+    CODEX_LIFECYCLE_FLAGS=$CODEX_LIFECYCLE_DISABLED
+  fi
+fi
   case "$WIRING_HARNESS" in
   claude* | opencode* | pi | pi-signed | omp)
     # opencode arms on every detected major: OpenCode 2 and the OpenCode 1 /
@@ -7363,16 +7358,6 @@ export default function (pi: any) {
 }
 EOF
     ;;
-  codex*)
-    # Semantic busy-state source negotiation (bin/fm-busy-lib.sh owns the
-    # probes and the evidence). Neither Codex path is usable on the
-    # installed binary: a pane worker's turns are not observable through
-    # the app-server protocol, and its lifecycle hooks did not fire for a
-    # firstmate-launched worker. Codex therefore classifies unknown with
-    # an explicit reason rather than falling back to idle, and no busy
-    # wiring is installed. The turn-end NOTIFICATION marker still rides
-    # the launch command via -c notify=[...] and __TURNEND__.
-    ;;
   grok*)
     # Parent turn-end wiring only. A secondmate already classifies through the
     # rendered-tail fallback, and a parent turn-ended marker is not its signal.
@@ -7881,6 +7866,7 @@ case "$LAUNCH" in
   ;;
 esac
 LAUNCH=${LAUNCH//__CODEXAPPROVALFLAG__/$CODEX_APPROVAL_FLAG}
+LAUNCH=${LAUNCH//__CODEXLIFECYCLE__/$CODEX_LIFECYCLE_FLAGS}
 if [ "$KEEP_AI_TRAILERS" = 1 ]; then
   LAUNCH=${LAUNCH//__CLAUDEATTRIBUTION__/}
 else
