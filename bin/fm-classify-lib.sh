@@ -107,6 +107,12 @@ FM_CLASSIFY_CAPTAIN_RE_DEFAULT='done:|needs-decision:|blocked:|failed:|PR ready|
 # (status_is_paused) rather than hardcoding the literal, so the vocabulary cannot
 # drift between the two consumers. FM_CLASSIFY_PAUSED_VERB overrides it.
 FM_CLASSIFY_PAUSED_VERB_DEFAULT='paused'
+FM_CLASSIFY_PARK_BIN="${FM_CLASSIFY_PARK_BIN:-$_FM_CLASSIFY_LIB_DIR/fm-park.sh}"
+FM_CLASSIFY_PARK_GATE_COMMAND='gate'
+FM_CLASSIFY_PARK_REQUIRE_APPROVED_FLAG='--require-approved'
+FM_CLASSIFY_SECONDMATE_KIND='secondmate'
+FM_CLASSIFY_REVIEW_PARK_SUFFIX='.review-park'
+FM_CLASSIFY_BLOCKED_CLASS='blocked'
 
 # Bounded re-surface cadence for a declared external-wait pause.
 # Far longer than the wedge threshold (FM_STALE_ESCALATE_SECS, default 240s), it
@@ -2832,7 +2838,10 @@ status_span_has_actionable() {  # <status-file> <start-offset>
 #             pane; the crew is legitimately mid-work on a static-looking pane
 #             (e.g. waiting on CI);
 #   paused  - the crew's authoritative current state is a declared external-wait
-#             pause (paused:), which is EXPECTED to idle;
+#             pause (paused:) whose PR is approved and gate-clean, or a lane
+#             parked on review, which is EXPECTED to idle;
+#   blocked - a declared pause whose PR is not approved or not gate-clean: a stuck
+#             lane, never absorbed;
 #   none    - neither, so the wake must surface (a stopped/finished/parked/failed/
 #             torn-down/unknown crew, or an unreadable verdict).
 # One fm-crew-state.sh read serves BOTH absorb reasons at once. Reading the state
@@ -2852,7 +2861,14 @@ crew_absorb_class() {  # <id> [crew-state-line]
   fi
   case "$line" in state:*) ;; *) printf 'none'; return ;; esac
   state=${line#state: }; state=${state%% *}
-  if [ "$state" = paused ]; then printf 'paused'; return; fi
+  if [ "$state" = paused ]; then
+    if status_pause_is_merge_ready "$id"; then
+      printf 'paused'
+    else
+      printf '%s' "$FM_CLASSIFY_BLOCKED_CLASS"
+    fi
+    return
+  fi
   if [ "$state" = working ]; then
     src=${line#*source: }; src=${src%% *}
     case "$src" in run-step|pane) printf 'working'; return ;; esac
@@ -2872,6 +2888,26 @@ crew_absorb_class() {  # <id> [crew-state-line]
 # working/paused/none decision.
 crew_is_provably_working() {  # <id>
   [ "$(crew_absorb_class "$1")" = working ]
+}
+
+# 0 when a declared paused: wait is legitimate: the lane's PR is approved and
+# bin/fm-park.sh gate reports it clean, so only a merge order is awaited. Any
+# other pause (unapproved, unclean, no PR, unreadable forge) is a stuck lane that
+# firstmate must see, so callers class it blocked instead of absorbing it. A
+# secondmate has no PR and a lane parked on review is owned by bin/fm-park.sh,
+# so both are exempt.
+status_pause_is_merge_ready() {  # <task-id>
+  local id=$1 state meta line kind=
+  state=${STATE:-${FM_STATE_OVERRIDE:-${FM_HOME:-}/state}}
+  meta="$state/$id.meta"
+  if [ -f "$meta" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in kind=*) kind=${line#kind=} ;; esac
+    done < "$meta"
+  fi
+  [ "$kind" != "$FM_CLASSIFY_SECONDMATE_KIND" ] || return 0
+  [ ! -e "$state/$id$FM_CLASSIFY_REVIEW_PARK_SUFFIX" ] || return 0
+  "$FM_CLASSIFY_PARK_BIN" "$FM_CLASSIFY_PARK_GATE_COMMAND" "$id" "$FM_CLASSIFY_PARK_REQUIRE_APPROVED_FLAG" >/dev/null 2>&1
 }
 
 # 0 if crew <id>'s authoritative current state is a declared external-wait pause.

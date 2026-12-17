@@ -1127,3 +1127,13 @@ fm_test_base_path_sans() {
   done
   printf '%s\n' "$dir"
 }
+
+fm_install_park_gate_stub() {
+  local root
+  root=$(fm_test_tmproot park-gate-stub) || return 1
+  printf '#!/usr/bin/env bash\nexit "${FM_FAKE_PARK_GATE_EXIT:-0}"\n' > "$root/fm-park.sh"
+  chmod +x "$root/fm-park.sh"
+  FM_CLASSIFY_PARK_BIN="$root/fm-park.sh"
+  export FM_CLASSIFY_PARK_BIN
+}
+fm_install_park_gate_stub

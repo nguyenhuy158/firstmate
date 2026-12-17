@@ -1328,7 +1328,38 @@ test_land_waits_for_an_action_under_way() {
   pass "a merge-time cleanup waits for a relaunch of the same lane that is under way"
 }
 
+test_gate_require_approved_adds_the_approval_condition() {
+  local w out rc=0
+  w=$(make_world gate-approved "$GH_URL")
+  gh_fixture "$w/gh.1.json" decision=APPROVED
+  rm -f "$w/gh.count"
+  out=$(run_park "$w" gate lane --require-approved 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "approved PR: gate --require-approved exit $rc: $out"
+  gh_fixture "$w/gh.1.json" decision=REVIEW_REQUIRED
+  rm -f "$w/gh.count"; rc=0
+  out=$(run_park "$w" gate lane --require-approved 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "unapproved PR: gate --require-approved exit $rc, wanted 3: $out"
+  case "$out" in *"the PR is not approved"*) ;; *) fail "unapproved PR: reason missing: $out" ;; esac
+  expect_clean "$w" "plain gate ignores approval"
+  gh_fixture "$w/gh.1.json" decision=APPROVED draft=true
+  rm -f "$w/gh.count"; rc=0
+  out=$(run_park "$w" gate lane --require-approved 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "approved draft: gate --require-approved exit $rc, wanted 3: $out"
+  rc=0
+  out=$(run_park "$w" gate lane --bogus 2>&1) || rc=$?
+  [ "$rc" = 2 ] || fail "unknown gate argument exit $rc, wanted 2: $out"
+  w=$(make_world gate-approved-gl "$GL_URL")
+  gl_fixture "$w" dms=mergeable
+  rc=0; out=$(run_park "$w" gate lane --require-approved 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "gitlab mergeable: gate --require-approved exit $rc: $out"
+  gl_fixture "$w" dms=not_approved
+  rc=0; out=$(run_park "$w" gate lane --require-approved 2>&1) || rc=$?
+  [ "$rc" = 3 ] || fail "gitlab not_approved: gate --require-approved exit $rc, wanted 3: $out"
+  pass "gate --require-approved adds the approval condition on GitHub and GitLab and plain gate is unchanged"
+}
+
 fm_test_run \
+  test_gate_require_approved_adds_the_approval_condition \
   test_github_gate_clean_and_each_unclean_condition \
   test_github_gate_uses_merge_guard_check_supersession \
   test_github_gate_refuses_until_every_required_check_reports \
