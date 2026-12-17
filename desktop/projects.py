@@ -133,10 +133,13 @@ def records(raw):
             name, options, desc, added = match.groups()
             tokens = options.split() if options and options.strip() else [GATED]
             position = next(
-                (i for i, token in enumerate(tokens) if not OPTION.match(token)), 0
+                (i for i, token in enumerate(tokens) if not OPTION.match(token)), None
             )
-            mode = tokens[position]
-            flags = tokens[:position] + tokens[position + 1 :]
+            if position is None:
+                mode, flags = GATED, tokens
+            else:
+                mode = tokens[position]
+                flags = tokens[:position] + tokens[position + 1 :]
             yield (
                 n,
                 dict(

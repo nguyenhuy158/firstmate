@@ -101,6 +101,13 @@ class ProjectTests(TestCase):
             "- demo [direct-PR +yolo branch=fm/] - After (added 2025-12-01)\n",
         )
 
+    def test_options_only_default_to_gated(self):
+        self.registry.parent.mkdir()
+        self.registry.write_text("- x [+yolo branch=fm/] - d (added 2026-01-01)\n")
+        row = p.catalog(self.home)["rows"][0]
+        self.assertEqual(row["mode"], p.GATED)
+        self.assertEqual(row["flags"], "+yolo branch=fm/")
+
     def test_guard_paths_and_duplicate(self):
         self.save()
         before = self.registry.read_bytes()
