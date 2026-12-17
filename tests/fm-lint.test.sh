@@ -2159,6 +2159,54 @@ SH
   pass "local explicit paths default to fast analysis; --full, FM_LINT_FULL and CI keep full analysis"
 }
 
+test_local_full_set_upgrade_defaults_to_fast_analysis_and_full_is_opt_in() {
+  local tmp fakebin diff_file log out
+  tmp=$(fm_test_tmproot fm-lint-upgrade-fast)
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_git "$fakebin"
+  diff_file="$tmp/diff.nul"
+  log="$tmp/flags.log"
+  fm_lint_write_diff_file "$diff_file" "bin/fm-lint.sh"
+  cat > "$fakebin/shellcheck" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  exit 0
+fi
+mode=full
+for arg in "$@"; do
+  [ "$arg" != --extended-analysis=false ] || mode=fast
+done
+printf '%s\n' "$mode" >> "$FM_TEST_MODE_LOG"
+exit 0
+SH
+  chmod +x "$fakebin/shellcheck"
+  : > "$log"
+  out=$(env -u FM_LINT_FULL PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$diff_file" FM_TEST_MODE_LOG="$log" \
+    "$LINT" 2>&1) || fail "local full-set upgrade lint failed"$'\n'"$out"
+  assert_contains "$out" "lint definition files changed" "the full-set upgrade was not explained"
+  assert_contains "$out" "fast is the local default for a full-set upgrade" "the fast default was not disclosed"
+  [ -s "$log" ] || fail "the upgrade ran no ShellCheck roots"
+  ! grep -qx full "$log" || fail "the local full-set upgrade used extended analysis by default"
+  : > "$log"
+  out=$(env -u FM_LINT_FULL PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$diff_file" FM_TEST_MODE_LOG="$log" \
+    "$LINT" --full 2>&1) || fail "--full upgrade lint failed"$'\n'"$out"
+  ! grep -qx fast "$log" || fail "--full did not keep extended analysis on the upgrade"
+  : > "$log"
+  out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_FULL=1 \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$diff_file" FM_TEST_MODE_LOG="$log" \
+    "$LINT" 2>&1) || fail "FM_LINT_FULL upgrade lint failed"$'\n'"$out"
+  ! grep -qx fast "$log" || fail "FM_LINT_FULL did not keep extended analysis on the upgrade"
+  : > "$log"
+  out=$(env -u FM_LINT_FULL PATH="$fakebin:$PATH" GITHUB_ACTIONS=true CI=true \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$diff_file" FM_TEST_MODE_LOG="$log" \
+    "$LINT" --changed 2>&1) || fail "CI --changed upgrade lint failed"$'\n'"$out"
+  ! grep -qx fast "$log" || fail "CI --changed upgrade lost extended analysis"
+  pass "local full-set upgrades default to fast analysis; --full, FM_LINT_FULL and CI keep full analysis"
+}
+
 test_memory_fallback_spends_only_the_remaining_root_deadline() {
   if ! fm_lint_bounds_supported; then
     pass "SKIP (host cannot enforce the bounded envelope): fallback deadline check"
@@ -2617,3 +2665,4 @@ test_changed_flag_upgrades_when_a_sourced_helper_is_renamed
 test_changed_flag_upgrades_when_a_lint_definition_is_renamed
 test_empty_changed_partition_is_a_successful_noop
 test_local_exclusion_list_covers_every_no_external_sources_code
+test_local_full_set_upgrade_defaults_to_fast_analysis_and_full_is_opt_in

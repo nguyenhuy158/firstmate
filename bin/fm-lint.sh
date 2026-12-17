@@ -791,7 +791,10 @@ TELEMETRY=${FM_LINT_TELEMETRY:-}
 FAST=0
 FULL=0
 FAST_DEFAULTED=0
+FAST_DEFAULT_SCOPE=
 ANALYSIS_MODE=full
+SCOPE_EXPLICIT_PATHS="explicit paths"
+SCOPE_FULL_UPGRADE="a full-set upgrade"
 PARTITION=
 PARTITION_REQUESTED=0
 FORCE_CHANGED=0
@@ -903,8 +906,20 @@ if [ "$#" -gt 0 ] && [ "$FAST" -eq 0 ] && [ "$FULL" -eq 0 ] \
   && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ]; then
   FAST=1
   FAST_DEFAULTED=1
+  FAST_DEFAULT_SCOPE=$SCOPE_EXPLICIT_PATHS
   ANALYSIS_MODE=fast
 fi
+
+fm_lint_default_fast_for_full_upgrade() {
+  if [ "$FORCE_CHANGED" -eq 0 ] && [ "$FAST" -eq 0 ] && [ "$FULL" -eq 0 ] \
+    && [ "${FM_LINT_FULL:-0}" != 1 ] \
+    && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ]; then
+    FAST=1
+    FAST_DEFAULTED=1
+    FAST_DEFAULT_SCOPE=$SCOPE_FULL_UPGRADE
+    ANALYSIS_MODE=fast
+  fi
+}
 
 # fm_lint_changed_base_ref prints the ref to diff the working branch against:
 # the local origin/main tracking ref when present, else local main. Returns
@@ -1077,9 +1092,11 @@ else
       if fm_lint_definition_changed "$merge_base"; then
         printf 'fm-lint.sh: lint definition files changed; using full canonical lint\n' >&2
         full_lint=1
+        fm_lint_default_fast_for_full_upgrade
       elif fm_lint_sourced_helper_changed "$merge_base"; then
         printf 'fm-lint.sh: a sourced helper changed; using full canonical lint\n' >&2
         full_lint=1
+        fm_lint_default_fast_for_full_upgrade
       else
         full_lint=0
       fi
@@ -1176,7 +1193,7 @@ fi
 if [ "$FAST" -eq 1 ]; then
   printf 'fm-lint.sh: fast local mode; ShellCheck extended analysis disabled\n' >&2
   if [ "$FAST_DEFAULTED" -eq 1 ]; then
-    printf 'fm-lint.sh: fast is the local default for explicit paths; pass --full or set FM_LINT_FULL=1 for CI-parity analysis\n' >&2
+    printf 'fm-lint.sh: fast is the local default for %s; pass --full or set FM_LINT_FULL=1 for CI-parity analysis\n' "$FAST_DEFAULT_SCOPE" >&2
   fi
 elif [ "$FOLLOW_SOURCES" -eq 0 ]; then
   printf 'fm-lint.sh: local changed-file mode; ShellCheck source following disabled\n' >&2
