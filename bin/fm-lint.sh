@@ -13,7 +13,10 @@
 # --external-sources, keeps dataflow, and excludes SC1091, SC2034, SC2153,
 # and SC2329, the codes that need library context. CI checks those codes
 # on source-following attempts (see the memory fallback below). Explicit
-# paths attempt --external-sources with the selected dataflow mode.
+# paths attempt --external-sources with the selected dataflow mode; locally the
+# selected mode is fast (extended analysis off) unless --full or FM_LINT_FULL=1
+# asks for the CI-parity analysis, because extended analysis with source
+# following is what drives ShellCheck's memory use on the large roots.
 # Tests stop source analysis at imported production modules because CI analyzes
 # every production shell separately as a canonical, source-aware root.
 # The default (no explicit-path) path also runs bin/fm-lint-workflows.sh so a
@@ -121,6 +124,7 @@
 # Usage:
 #   fm-lint.sh                         lint the context-selected file set (see above)
 #   fm-lint.sh --fast [path]...       local lint with extended analysis disabled
+#   fm-lint.sh --full <path>...       local explicit-path lint with full analysis
 #   fm-lint.sh <path>...               lint explicit roots with the same config
 #   fm-lint.sh --jobs <1|2> [path]...  override concurrent worker count
 #   fm-lint.sh --partition <k>of<n>     lint one canonical CI partition (see fallback above)
@@ -785,6 +789,8 @@ else
 fi
 TELEMETRY=${FM_LINT_TELEMETRY:-}
 FAST=0
+FULL=0
+FAST_DEFAULTED=0
 ANALYSIS_MODE=full
 PARTITION=
 PARTITION_REQUESTED=0
@@ -828,6 +834,10 @@ while [ "$#" -gt 0 ]; do
     --fast)
       FAST=1
       ANALYSIS_MODE=fast
+      shift
+      ;;
+    --full)
+      FULL=1
       shift
       ;;
     --list-files)
@@ -878,9 +888,22 @@ case "$PARTITION" in
   *) printf 'fm-lint.sh: --partition must be <k>of<n>, got %s.\n' "$PARTITION" >&2; exit 2 ;;
 esac
 
+if [ "$FAST" -eq 1 ] && [ "$FULL" -eq 1 ]; then
+  printf 'fm-lint.sh: --fast and --full cannot be combined.\n' >&2
+  exit 2
+fi
+
 if [ "$FAST" -eq 1 ] && { [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; }; then
   printf 'fm-lint.sh: --fast is local-only; CI uses full ShellCheck analysis.\n' >&2
   exit 2
+fi
+
+if [ "$#" -gt 0 ] && [ "$FAST" -eq 0 ] && [ "$FULL" -eq 0 ] \
+  && [ "${FM_LINT_FULL:-0}" != 1 ] \
+  && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ]; then
+  FAST=1
+  FAST_DEFAULTED=1
+  ANALYSIS_MODE=fast
 fi
 
 # fm_lint_changed_base_ref prints the ref to diff the working branch against:
@@ -1152,6 +1175,9 @@ if [ "$resolved" != "$REQUIRED_SHELLCHECK" ]; then
 fi
 if [ "$FAST" -eq 1 ]; then
   printf 'fm-lint.sh: fast local mode; ShellCheck extended analysis disabled\n' >&2
+  if [ "$FAST_DEFAULTED" -eq 1 ]; then
+    printf 'fm-lint.sh: fast is the local default for explicit paths; pass --full or set FM_LINT_FULL=1 for CI-parity analysis\n' >&2
+  fi
 elif [ "$FOLLOW_SOURCES" -eq 0 ]; then
   printf 'fm-lint.sh: local changed-file mode; ShellCheck source following disabled\n' >&2
 else

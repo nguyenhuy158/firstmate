@@ -19,6 +19,7 @@ set -u
 . "$ROOT/bin/fm-timeout-lib.sh"
 
 LINT="$ROOT/bin/fm-lint.sh"
+export FM_LINT_FULL=1
 INSTALLER="$ROOT/bin/fm-install-shellcheck.sh"
 # The pinned version, read from the single source (the one owner itself).
 REQUIRED=$("$LINT" --required-version)
@@ -2118,6 +2119,46 @@ SH
   pass "lint defaults to one worker locally and two in CI"
 }
 
+test_local_explicit_paths_default_to_fast_analysis_and_full_is_opt_in() {
+  local tmp fakebin fixture log out rc
+  tmp=$(fm_test_tmproot fm-lint-local-fast)
+  fakebin=$(fm_fakebin "$tmp")
+  fixture="$tmp/clean.sh"
+  log="$tmp/flags.log"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture"
+  cat > "$fakebin/shellcheck" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  exit 0
+fi
+mode=full
+for arg in "$@"; do
+  [ "$arg" != --extended-analysis=false ] || mode=fast
+done
+printf '%s\n' "$mode" >> "$FM_TEST_MODE_LOG"
+exit 0
+SH
+  chmod +x "$fakebin/shellcheck"
+  : > "$log"
+  out=$(env -u FM_LINT_FULL PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_TEST_MODE_LOG="$log" \
+    "$LINT" "$fixture" 2>&1) || fail "local explicit-path lint failed"$'\n'"$out"
+  assert_contains "$out" "fast is the local default for explicit paths" "the fast default was not disclosed"
+  out=$(env -u FM_LINT_FULL PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_TEST_MODE_LOG="$log" \
+    "$LINT" --full "$fixture" 2>&1) || fail "--full lint failed"$'\n'"$out"
+  out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_FULL=1 FM_TEST_MODE_LOG="$log" \
+    "$LINT" "$fixture" 2>&1) || fail "FM_LINT_FULL lint failed"$'\n'"$out"
+  out=$(env -u FM_LINT_FULL PATH="$fakebin:$PATH" GITHUB_ACTIONS=true CI=true FM_TEST_MODE_LOG="$log" \
+    "$LINT" "$fixture" 2>&1) || fail "CI explicit-path lint failed"$'\n'"$out"
+  [ "$(cat "$log")" = "$(printf 'fast\nfull\nfull\nfull')" ] \
+    || fail "analysis modes were not fast, full, full, full"$'\n'"$(cat "$log")"
+  rc=0
+  out=$(env -u FM_LINT_FULL PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' \
+    "$LINT" --fast --full "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "--fast with --full was not refused (exit $rc)"$'\n'"$out"
+  pass "local explicit paths default to fast analysis; --full, FM_LINT_FULL and CI keep full analysis"
+}
+
 test_memory_fallback_spends_only_the_remaining_root_deadline() {
   if ! fm_lint_bounds_supported; then
     pass "SKIP (host cannot enforce the bounded envelope): fallback deadline check"
@@ -2542,6 +2583,7 @@ test_root_memory_limit_reports_a_named_death
 test_memory_failure_retries_without_external_sources
 test_local_rss_ceiling_stops_a_runaway_root_and_retries_without_sources
 test_default_jobs_are_one_locally_and_two_in_ci
+test_local_explicit_paths_default_to_fast_analysis_and_full_is_opt_in
 test_memory_fallback_spends_only_the_remaining_root_deadline
 test_memory_evidence_outranks_findings_and_signal_reasons
 test_source_excerpt_with_oom_text_stays_findings
