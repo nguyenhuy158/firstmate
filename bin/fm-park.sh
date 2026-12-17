@@ -541,9 +541,14 @@ TRIGGER_PROGRAM="$JQ_TIME"'
 # gate_eval <id> <expect-head> prints the gate result JSON; returns 1 when the
 # forge cannot be read.
 gate_eval() {  # <id> <expect-head> [require-approved]
-  local id=$1 expect=$2 require_approved=${3:-false} pr snap bots
+  local id=$1 expect=$2 require_approved=${3:-false} pr
   pr=$(fm_meta_get "$STATE/$id.meta" pr)
   [ -n "$pr" ] || return 1
+  gate_url_eval "$pr" "$expect" "$require_approved"
+}
+
+gate_url_eval() {
+  local pr=$1 expect=$2 require_approved=${3:-false} snap bots
   snap=$(snapshot "$pr" --required) || return 1
   [ -n "$snap" ] || return 1
   bots=$(review_bots_json) || return 1
@@ -577,6 +582,17 @@ cmd_gate() {
   done
   [ -f "$STATE/$id.meta" ] || die "no task record for $id"
   result=$(gate_eval "$id" "$expect" "$require_approved") || die "could not read the PR for $id from its forge"
+  gate_print "$result"
+}
+
+cmd_gate_url() {
+  local pr=${1-} expect=${3-} result
+  [ "$#" -eq 3 ] && [ "${2-}" = --expect-head ] \
+    || die 'usage: fm-park.sh gate-url <url> --expect-head <sha>' 2
+  if ! fm_pr_url_parse "$pr" || ! fm_pr_head_valid "$expect"; then
+    die 'invalid PR URL or head' 2
+  fi
+  result=$(gate_url_eval "$pr" "$expect") || die 'could not read the PR from its forge'
   gate_print "$result"
 }
 
@@ -973,6 +989,7 @@ case "${1:-}" in
   idle-check) shift; agent_idle "${1:?}" ;;
   -h|--help) usage ;;
   gate) shift; cmd_gate "$@" ;;
+  gate-url) shift; cmd_gate_url "$@" ;;
   park) shift; cmd_park "$@" ;;
   resume) shift; cmd_resume "$@" ;;
   land) shift; cmd_land "$@" ;;

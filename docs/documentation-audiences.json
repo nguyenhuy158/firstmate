@@ -762,6 +762,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/pr-review-followup/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/validation-supervision/SKILL.md",
       "audience": "agent-runtime"
     }

@@ -979,7 +979,7 @@ The flag is a home-local preference and is not inherited by secondmate homes.
 
 The optional local, gitignored `config/pr-health-monitor` presence flag opts this home into a mechanical monitor of the pull requests it owns.
 With the flag present, session start arms `state/pr-health.check.sh`, and the watcher's check sweep then prints one wake line for each new conflict, failing check, or change the author must make on an owned PR.
-Maintainer-gated CI and missing required reviews are recorded in `state/pr-health.json` for fleet review, but are not printed, so they never wake the owning task.
+By default, maintainer-gated CI and missing required reviews are recorded in `state/pr-health.json` for fleet review without waking the owning task; [review follow-up](#pr-review-follow-up-configpr-review-followupjson) separately opts exact PRs into active ownership.
 CI waits on the maintainer when a check suite on the latest commit concluded `ACTION_REQUIRED`, which is how GitHub holds an outside contributor's workflows for approval; nothing has run, so such a PR is never read as green even when its check rollup is.
 A non-draft PR needs human approval when GitHub reports `REVIEW_REQUIRED` or has outstanding review requests (`reviewRequests`); the state is recorded without waking the task.
 The author must act only on an explicit signal: a `CHANGES_REQUESTED` review decision, or a maintainer label naming the wait, such as `pending-contributor-action` or `waiting-on-author` with or without a `namespace:` prefix.
@@ -1027,6 +1027,44 @@ The monitor only notifies; worker briefs and waiting rules are unchanged by the 
 With the file absent, nothing is armed and an already armed check prints nothing.
 Creating the flag takes effect at the next session start, or immediately after `bin/fm-pr-health.sh arm`.
 The flag is a home-local preference and is not inherited by secondmate homes.
+
+## PR review follow-up (config/pr-review-followup.json)
+
+This separate opt-in turns an owned PR's health observation into a durable supervisor intake, including a contribution enrolled without a worker.
+It requires Python 3.9 or newer and the ordinary PR health check to be armed.
+There is no repository-wide discovery or implicit permission from an observation record.
+Every PR needs both durable ownership through `fm-contributions.sh enroll` and an exact URL entry in the local, gitignored policy.
+Do not inherit this file into another home.
+
+The JSON object has `schema: "fm-pr-review-followup.v1"` and `prs`, an object keyed by canonical `https://github.com/<owner>/<repo>/pull/<number>` URLs.
+Each value requires `project` (absolute registered clone path), `author` (authorized GitHub login), `reviewer` (the GitHub login whose approval ends this follow-up), `instructions` (absolute regular file beneath this home's private `config/`), and `intent` (the exact authorization for this PR's bounded repair and review work).
+`transport` is `github` by default or `buzz`; Buzz also requires `business: true`, explicit authorization for the exact destination in the private instructions, and a business repository.
+Personal repositories must use GitHub, never Buzz.
+Keep product routing, recipient names and destination identifiers only in that private file, never tracked examples.
+An enrollment or flag alone does not authorize sending messages, retrying CI, merging or changing project policy.
+Drafts, forks, foreign authors, mismatched projects and ambiguous owners are refused.
+
+Health observations queue one intake per PR and requeue a changed head while preserving its owner and request history.
+The [review follow-up skill](../.agents/skills/pr-review-followup/SKILL.md) owns the supervisor and worker workflow, including the ordinary profile, backlog, isolation and dispatch gates.
+The supervisor routes an existing owner through its inbox or the guarded park resume path; an ownerless claim reserves the existing branch's final component as its task id before dispatch.
+A task-name collision or an existing local branch requires explicit reconciliation, never overwriting a copy.
+The worker uses the existing PR branch and the supervisor arms its ordinary merge poll before attaching it.
+
+`bin/fm-pr-followup.py` owns the atomic `state/pr-review-followup.json` record under its advisory lock: entries retain URL, observed head, branch, base, phase, owner, blocker reason and per-head request reservations and delivery receipts.
+The command-line help owns arguments for observing, listing, routing, dispatching through `fm-spawn.sh`, attaching, reserving a request, recording its receipt, verifying completion and recording a blocker.
+An interrupted dispatch or send retains its claim or reservation; repeated sweeps and restarts cannot dispatch or request again through it.
+Unknown delivery needs read-back and an explicit recovery decision, not an automatic retry.
+Review requests reuse the park readiness gate and can tolerate only its sole stale-changes-requested blocker after all active change-request reviews are proven bound to older commits; the actual parking gate remains unchanged.
+Completion requires the configured reviewer's latest effective approval on the observed head, a fresh unchanged head and the full park gate clean.
+No prose verdict, dismissed approval, approval on an older commit or aggregate review decision substitutes for that evidence.
+Merge authority remains unchanged.
+
+To adopt this feature, update the home to a version containing the helper and skill, record the exact PR authorization and private route, enroll the PR, create its policy entry, enable `config/pr-health-monitor`, then run `fm-pr-health.sh arm`.
+The next successful health observation queues the intake; `fm-pr-followup.py list` exposes the durable phase and owner.
+Activation does not send anything itself, and installing this code does not activate any existing home.
+Remove a policy entry to stop new actions for that PR; retain its state and receipts for reconciliation rather than deleting them to retry.
+Existing workers must read the worker workflow before their first send.
+The isolated regression entry point is `bin/fm-test-run.sh tests/fm-pr-followup.test.sh tests/fm-pr-health.test.sh tests/fm-park.test.sh`.
 
 ## Answer words (config/hold-answer-words)
 
