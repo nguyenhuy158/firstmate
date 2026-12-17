@@ -16,6 +16,7 @@ import hosts
 import maintenance
 import quota
 import tasks
+import task_journal
 
 HOME = Path(
     os.environ.get("FM_HOME", Path.home() / "Documents" / "firstmate")
@@ -46,6 +47,7 @@ TASKS_KEY = "tasks"
 QUOTA_KEY = "quota"
 DRAINING = "maintenance"
 SINCE = "since"
+JOURNAL_KEY = "journal"
 KIND_KEY = "kind"
 VALUE_KEY = "value"
 STREAM_OPTION = "--stream"
@@ -129,7 +131,9 @@ def read(*args):
     return run(*args, timeout=PROBE_TIMEOUT)
 
 
-def snapshot_events():
+def snapshot_events(archive=False):
+    probes = {}
+    reports = {}
     machines = [hosts.PRIMARY, *hosts.discover(HOME)]
     yield {KIND_KEY: REGISTRY_KEY, VALUE_KEY: machines}
     with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_READERS) as pool:
@@ -150,6 +154,9 @@ def snapshot_events():
                         **(value or {hosts.ONLINE: False}),
                         **maintenance.collect(HOME, machine),
                     }
+                    probes[machine] = value
+                if kind == TASKS_KEY:
+                    reports[machine] = value
                 yield {KIND_KEY: kind, hosts.HOME: machine, VALUE_KEY: value}
                 if kind == MACHINE_KEY and (
                     machine == hosts.PRIMARY or (value and value[hosts.ONLINE])
@@ -165,6 +172,13 @@ def snapshot_events():
                         TASKS_KEY,
                         machine,
                     )
+
+            if archive and all(kind == HISTORY_KEY for kind, _ in pending.values()):
+                archive = False
+                yield {
+                    KIND_KEY: JOURNAL_KEY,
+                    VALUE_KEY: task_journal.capture(HOME, probes, reports),
+                }
 
 
 def snapshot():
@@ -264,7 +278,7 @@ if __name__ == "__main__":
     if options.drill:
         drill()
     elif options.stream:
-        for event in snapshot_events():
+        for event in snapshot_events(archive=True):
             print(json.dumps(event), flush=True)
     else:
         print(json.dumps(snapshot()))

@@ -23,7 +23,7 @@ fi
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 mise exec -- cargo build --release --locked --target-dir "$target_dir"
 mkdir -p "$contents/MacOS" "$resources"
-install -m 644 dispatch.py fleet.py hosts.py healthcheck.py slots.py maintenance.py quota.py projects.py pr_badges.py pr_merge.py pr_reader.py reviews.py tasks.py storage.py updater.py "$resources/"
+install -m 644 dispatch.py fleet.py hosts.py healthcheck.py slots.py maintenance.py quota.py projects.py pr_badges.py pr_merge.py pr_reader.py reviews.py task_journal.py tasks.py storage.py updater.py "$resources/"
 install -m 644 "icons/$icon" "$resources/$icon"
 install -m 755 "$target_dir/release/$binary" "$contents/MacOS/$app_name"
 plutil -create xml1 "$plist"

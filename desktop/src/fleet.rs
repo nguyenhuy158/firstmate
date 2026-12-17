@@ -1,4 +1,7 @@
-use crate::{python, tasks::Task};
+use crate::{
+    python,
+    tasks::{Task, TaskJournal},
+};
 use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader},
@@ -25,6 +28,7 @@ pub fn now() -> u64 {
 pub struct Snapshot {
     pub machines: Vec<Machine>,
     pub tasks: Vec<Task>,
+    pub journal: Option<TaskJournal>,
     pub history: Option<Vec<Drill>>,
     pub history_at: Option<Instant>,
 }
@@ -107,6 +111,9 @@ pub enum Event {
         home: String,
         value: Option<Vec<Task>>,
     },
+    Journal {
+        value: Option<TaskJournal>,
+    },
     History {
         value: Option<Vec<Drill>>,
     },
@@ -115,6 +122,10 @@ pub enum Event {
 }
 
 impl Snapshot {
+    pub fn cards(&self) -> &[Task] {
+        self.journal.as_ref().map_or(&self.tasks, |j| &j.cards)
+    }
+
     pub fn accept(&mut self, event: Event) {
         match event {
             Event::Registry { value } => {
@@ -166,6 +177,7 @@ impl Snapshot {
                     self.tasks.sort_by(|a, b| a.machine().cmp(b.machine()));
                 }
             }
+            Event::Journal { value } => self.journal = value,
             Event::History { value } => {
                 self.history = value;
                 self.history_at = Some(Instant::now());

@@ -345,6 +345,14 @@ fn diff(ui: &mut Ui<'_>, pull: &Pull, selected: &mut usize, page: &mut usize, la
 }
 
 impl Reader {
+    pub fn can_open(&self) -> bool {
+        !self.merge.busy()
+    }
+
+    pub fn active(&self) -> bool {
+        !self.url.is_empty()
+    }
+
     pub fn open(&mut self, url: &str) {
         *self = Self {
             layout: self.layout,
@@ -413,12 +421,13 @@ impl Reader {
         let ready = badges.ready_to_merge(&self.url);
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().items_center().gap(SMALL).w_fill().children(|ui| {
-                back = ui
-                    .button("Quay lại")
-                    .small()
-                    .outline()
-                    .disabled(self.merge.busy())
-                    .clicked();
+                back = (!self.merge.busy() && crate::tasks::back(ui))
+                    || ui
+                        .button("Quay lại")
+                        .small()
+                        .outline()
+                        .disabled(self.merge.busy())
+                        .clicked();
                 ui.text(self.url.trim_start_matches(GITHUB).replace(PULL, ISSUE))
                     .font_semibold()
                     .truncate();
