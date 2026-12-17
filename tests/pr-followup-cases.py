@@ -441,5 +441,68 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(self.row()["phase"], "watching")
         self.assertEqual(self.row()["requests"], {})
 
+    def scope_only(self):
+        rule = self.policy["prs"].pop(URL)
+        self.policy["projects"] = {"example/project": rule}
+        self.write("config/pr-review-followup.json", self.policy)
+
+    def test_scoped_enrollment_wakes_supervisor_then_materializes_exact_policy(self):
+        self.scope_only()
+        result = subprocess.run(["bash", str(self.tools / "bin/fm-pr-health.sh"), "poll"],
+                                env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("policy-required", result.stdout)
+        self.assertEqual(self.row()["phase"], "policy-required")
+        wake = (self.home / "state/.wake-queue").read_text()
+        self.observe()
+        self.assertEqual((self.home / "state/.wake-queue").read_text(), wake)
+        self.call("route", URL, success=False)
+        self.assertFalse(self.calls("fm-spawn.sh"))
+        self.assertFalse(self.calls("fm-send.sh"))
+        self.call("authorize", URL)
+        saved = json.loads((self.home / "config/pr-review-followup.json").read_text())
+        self.assertEqual(saved["prs"][URL]["project"], self.policy["projects"]["example/project"]["project"])
+        self.assertEqual(saved["prs"][URL]["author"], "owner")
+        self.assertEqual(self.row()["phase"], "queued")
+        self.call("authorize", URL, success=False)
+        self.call("route", URL)
+        self.assertEqual(self.row()["phase"], "claimed")
+
+    def test_scoped_intake_never_authorizes_foreign_or_unowned_links(self):
+        self.scope_only()
+        self.pr["user"]["login"] = "foreign"
+        self.write("pr.json", self.pr)
+        self.observe()
+        self.assertEqual(self.call("list").stdout.strip(), "[]")
+        self.call("authorize", URL, success=False)
+        self.pr["user"]["login"] = "owner"
+        self.write("pr.json", self.pr)
+        self.write("owned.json", [])
+        self.observe(success=False)
+        self.assertEqual(self.call("list").stdout.strip(), "[]")
+        self.assertFalse(self.calls("fm-spawn.sh"))
+
+    def test_scoped_intake_rechecks_head_and_preserves_withdrawal(self):
+        self.scope_only()
+        self.observe()
+        self.pr["head"]["sha"] = NEXT_HEAD
+        self.write("pr.json", self.pr)
+        self.call("authorize", URL, success=False)
+        self.pr["head"]["sha"] = HEAD
+        self.write("pr.json", self.pr)
+        self.call("authorize", URL)
+        self.write("config/pr-review-followup.json", self.policy)
+        self.observe()
+        self.assertEqual(self.row()["phase"], "blocked")
+        self.call("authorize", URL, success=False)
+        self.call("route", URL, success=False)
+
+    def test_scoped_intake_can_be_blocked_without_creating_authority(self):
+        self.scope_only()
+        self.observe()
+        self.call("block", URL, "Private route requires clarification")
+        self.call("authorize", URL, success=False)
+        self.assertEqual(json.loads((self.home / "config/pr-review-followup.json").read_text())["prs"], {})
+
 
 unittest.main()

@@ -1033,7 +1033,11 @@ The flag is a home-local preference and is not inherited by secondmate homes.
 This separate opt-in turns an owned PR's health observation into a durable supervisor intake, including a contribution enrolled without a worker.
 It requires Python 3.9 or newer and the ordinary PR health check to be armed.
 There is no repository-wide discovery or implicit permission from an observation record.
-Every PR needs both durable ownership through `fm-contributions.sh enroll` and an exact URL entry in the local, gitignored policy.
+Every actionable PR needs both durable ownership through `fm-contributions.sh enroll` and an exact URL entry in the local, gitignored policy.
+For automatic intake of newly enrolled PRs, configure `projects`, an optional object keyed by exact `owner/repo`, with the same private rule fields as an exact PR entry.
+An enrolled PR matching that project's authorized author produces a durable `policy-required` wake without needing a human to add a URL entry first.
+The supervisor verifies the authorized route and runs `authorize <url>` to create its exact private entry before any dispatch or review action.
+Other authors, unowned URLs and repositories outside that configured scope gain no authority.
 Do not inherit this file into another home.
 
 The JSON object has `schema: "fm-pr-review-followup.v1"` and `prs`, an object keyed by canonical `https://github.com/<owner>/<repo>/pull/<number>` URLs.
@@ -1051,7 +1055,7 @@ A task-name collision or an existing local branch requires explicit reconciliati
 The worker uses the existing PR branch and the supervisor arms its ordinary merge poll before attaching it.
 
 `bin/fm-pr-followup.py` owns the atomic `state/pr-review-followup.json` record under its advisory lock: entries retain URL, observed head, branch, base, phase, owner, blocker reason and per-head request reservations and delivery receipts.
-The command-line help owns arguments for observing, listing, routing, dispatching through `fm-spawn.sh`, attaching, reserving a request, recording its receipt, verifying completion and recording a blocker.
+The command-line help owns arguments for observing, listing, authorizing a scoped intake, routing, dispatching through `fm-spawn.sh`, attaching, reserving a request, recording its receipt, verifying completion and recording a blocker.
 An interrupted dispatch or send retains its claim or reservation; repeated sweeps and restarts cannot dispatch or request again through it.
 Unknown delivery needs read-back and an explicit recovery decision, not an automatic retry.
 Review requests reuse the park readiness gate and can tolerate only its sole stale-changes-requested blocker after all active change-request reviews are proven bound to older commits; the actual parking gate remains unchanged.
@@ -1059,10 +1063,11 @@ Completion requires the configured reviewer's latest effective approval on the o
 No prose verdict, dismissed approval, approval on an older commit or aggregate review decision substitutes for that evidence.
 Merge authority remains unchanged.
 
-To adopt this feature, update the home to a version containing the helper and skill, record the exact PR authorization and private route, enroll the PR, create its policy entry, enable `config/pr-health-monitor`, then run `fm-pr-health.sh arm`.
+To adopt this feature, update the home to a version containing the helper and skill, record the bounded authorization and private route, configure the project/author intake rule or exact PR entry, enroll the PR, enable `config/pr-health-monitor`, then run `fm-pr-health.sh arm`.
 The next successful health observation queues the intake; `fm-pr-followup.py list` exposes the durable phase and owner.
 Activation does not send anything itself, and installing this code does not activate any existing home.
-Remove a policy entry to stop new actions for that PR; retain its state and receipts for reconciliation rather than deleting them to retry.
+Removing an exact policy after its intake was recorded blocks that entry rather than silently recreating its authority from a project rule.
+Remove a project rule to stop future intake from that scope; retain state and receipts for reconciliation rather than deleting them to retry.
 Existing workers must read the worker workflow before their first send.
 The isolated regression entry point is `bin/fm-test-run.sh tests/fm-pr-followup.test.sh tests/fm-pr-health.test.sh tests/fm-park.test.sh`.
 

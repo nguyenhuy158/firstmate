@@ -21,6 +21,7 @@ LOCK_FILE = ".pr-review-followup.lock"
 SCHEMA = "fm-pr-review-followup.v1"
 PR_PATTERN = r"https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/pull/([1-9][0-9]*)"
 TASK_PATTERN = r"[a-zA-Z0-9][a-zA-Z0-9_-]*"
+REPOSITORY_PATTERN = r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+"
 HEAD_PATTERN = r"[a-fA-F0-9]{40}"
 READ_SECONDS = 20
 ACTION_SECONDS = 120
@@ -30,6 +31,7 @@ PRIVATE_MODE = 0o600
 MAX_TASK_LENGTH = 64
 PARK_CHANGES_LINE = "unclean: changes are requested"
 QUEUED = "queued"
+POLICY_REQUIRED = "policy-required"
 CLAIMED = "claimed"
 LAUNCHING = "launching"
 DELIVERING = "delivering"
@@ -49,6 +51,7 @@ BUZZ = "buzz"
 OBSERVE = "observe"
 LIST = "list"
 ROUTE = "route"
+AUTHORIZE = "authorize"
 DISPATCH = "dispatch"
 ATTACH = "attach"
 REQUEST = "request"
@@ -133,24 +136,38 @@ class Followup:
         self.record_path = self.state / STATE_FILE
         self.entries = {}
         self.policies = {}
+        self.projects = {}
+        self.policy_document = {}
 
     def load_policy(self):
         if not self.policy_path.exists():
             return False
-        raw = objectify(read_json(self.policy_path))
+        self.policy_document = read_json(self.policy_path)
+        raw = objectify(self.policy_document)
         require(raw.schema == SCHEMA, "unsupported follow-up policy schema")
-        for url, rule in vars(raw.prs).items():
+        for url, rule in vars(getattr(raw, "prs", SimpleNamespace())).items():
             require(re.fullmatch(PR_PATTERN, url), "policy requires exact GitHub PR URLs")
-            policy = Policy(**vars(rule))
-            require(Path(policy.project).is_absolute(), "project must be an absolute path")
-            require(Path(policy.instructions).is_absolute(), "instructions must be an absolute private path")
-            require(policy.author and policy.reviewer, "author and reviewer must be explicit")
-            require(policy.intent.strip(), "record the exact authorization for this PR")
-            require(policy.transport in (GITHUB, BUZZ), "unsupported review transport")
-            require(policy.transport != BUZZ or policy.business is True,
-                    "Buzz requires explicit business repository authorization")
-            self.policies[url] = policy
+            self.policies[url] = self.validate_policy(rule)
+        for repository, rule in vars(getattr(raw, "projects", SimpleNamespace())).items():
+            require(re.fullmatch(REPOSITORY_PATTERN, repository), "project intake requires an exact repository")
+            require(repository.casefold() not in self.projects, "duplicate project scope")
+            self.projects[repository.casefold()] = self.validate_policy(rule)
         return True
+
+    def validate_policy(self, rule):
+        policy = Policy(**vars(rule))
+        require(Path(policy.project).is_absolute(), "project must be an absolute path")
+        require(Path(policy.instructions).is_absolute(), "instructions must be an absolute private path")
+        require(policy.author and policy.reviewer, "author and reviewer must be explicit")
+        require(policy.intent.strip(), "record the exact authorization for this scope")
+        require(policy.transport in (GITHUB, BUZZ), "unsupported review transport")
+        require(policy.transport != BUZZ or policy.business is True,
+                "Buzz requires explicit business repository authorization")
+        return policy
+
+    def project_policy(self, url):
+        match = re.fullmatch(PR_PATTERN, url)
+        return self.projects.get(match.group(1).casefold()) if match else None
 
     @contextlib.contextmanager
     def locked(self):
@@ -170,15 +187,18 @@ class Followup:
             yield
 
     def save(self):
-        require(not self.record_path.is_symlink(), "unsafe follow-up record")
-        descriptor, name = tempfile.mkstemp(prefix=".pr-review-followup-", dir=self.state)
+        self.atomic_write(self.record_path, dict(schema=SCHEMA, prs={url: dataclasses.asdict(entry)
+                          for url, entry in self.entries.items()}))
+
+    def atomic_write(self, path, value):
+        require(not path.is_symlink(), "unsafe follow-up destination")
+        descriptor, name = tempfile.mkstemp(prefix=".pr-review-followup-", dir=path.parent)
         try:
             with os.fdopen(descriptor, "w") as handle:
-                json.dump(dict(schema=SCHEMA, prs={url: dataclasses.asdict(entry)
-                          for url, entry in self.entries.items()}), handle, sort_keys=True)
+                json.dump(value, handle, sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(name, self.record_path)
+            os.replace(name, path)
         finally:
             if os.path.exists(name):
                 os.unlink(name)
@@ -190,10 +210,10 @@ class Followup:
         rows = objectify(json.loads(self.command(CONTRIBUTIONS_SCRIPT, "owned")))
         return next((row for row in rows if row.url == url and not row.final), None)
 
-    def policy(self, url):
-        require(url in self.policies, "PR is not authorized for follow-up")
+    def policy(self, url, intake=False):
+        policy = self.policies.get(url) or (self.project_policy(url) if intake else None)
+        require(policy is not None, "PR requires exact private policy authorization before action")
         require(self.owned(url), "PR is no longer owned by this home")
-        policy = self.policies[url]
         require(Path(policy.instructions).is_file(), "private review instructions missing")
         require(not Path(policy.instructions).is_symlink(), "unsafe private review instructions")
         require(Path(policy.instructions).resolve().is_relative_to(self.config.resolve()),
@@ -254,7 +274,7 @@ class Followup:
         print(payload)
 
     def observe(self, url, rest_path, graphql_path):
-        if url not in self.policies:
+        if url not in self.policies and self.project_policy(url) is None:
             return
         pr = objectify(read_json(Path(rest_path)))
         raw_graphql = read_json(Path(graphql_path))
@@ -266,21 +286,45 @@ class Followup:
                 entry.phase = CLOSED
                 self.save()
             return
-        policy = self.policy(url)
+        policy = self.policy(url, intake=True)
+        if url not in self.policies and pr.user.login.casefold() != policy.author.casefold():
+            return
         self.eligible(url, pr, policy)
+        initial_phase = QUEUED if url in self.policies else POLICY_REQUIRED
         fingerprint = hashlib.sha256(json.dumps(raw_graphql, sort_keys=True).encode()).hexdigest()
         if entry is None:
-            entry = Entry(url=url, head=pr.head.sha, branch=pr.head.ref, base=pr.base.ref)
+            entry = Entry(url=url, head=pr.head.sha, branch=pr.head.ref, base=pr.base.ref, phase=initial_phase)
             self.entries[url] = entry
+        elif url not in self.policies and entry.phase not in (POLICY_REQUIRED, BLOCKED):
+            entry.phase, entry.reason = BLOCKED, "exact policy withdrawn; reconcile before further action"
         elif entry.head != pr.head.sha:
             entry.head, entry.branch, entry.base = pr.head.sha, pr.head.ref, pr.base.ref
             if entry.phase not in (BLOCKED, DELIVERING, CLAIMED, LAUNCHING):
-                entry.phase = QUEUED
+                entry.phase = initial_phase
+        elif entry.phase == POLICY_REQUIRED and url in self.policies:
+            entry.phase = QUEUED
         elif entry.phase == APPROVED and entry.fingerprint != fingerprint:
             entry.phase = QUEUED
         else:
             return
         entry.fingerprint = fingerprint
+        self.wake(entry)
+        self.save()
+
+    def authorize(self, entry):
+        require(entry.phase == POLICY_REQUIRED, "only a pending policy intake can be authorized")
+        policy = self.policy(entry.url, intake=True)
+        self.fresh(entry, policy)
+        require(read_json(self.policy_path) == self.policy_document,
+                "private policy changed during authorization; reread before retrying")
+        document = objectify(self.policy_document)
+        exact = vars(getattr(document, "prs", SimpleNamespace()))
+        exact[entry.url] = objectify(dataclasses.asdict(policy))
+        document.prs = SimpleNamespace(**exact)
+        encoded = json.loads(json.dumps(document, default=vars))
+        self.atomic_write(self.policy_path, encoded)
+        self.policies[entry.url] = policy
+        entry.phase = QUEUED
         self.wake(entry)
         self.save()
 
@@ -461,9 +505,14 @@ class Followup:
                 return
             if args.command == LIST:
                 print(json.dumps([dataclasses.asdict(row) for url, row in self.entries.items()
-                                  if url in self.policies], sort_keys=True))
+                                  if url in self.policies or self.project_policy(url) is not None], sort_keys=True))
                 return
-            policy = self.policy(args.url)
+            if args.command == AUTHORIZE:
+                require(args.url in self.entries, "no health observation yet")
+                self.authorize(self.entries[args.url])
+                print(json.dumps(dataclasses.asdict(self.entries[args.url]), sort_keys=True))
+                return
+            policy = self.policy(args.url, intake=args.command == BLOCK)
             require(args.url in self.entries, "no health observation yet")
             entry = self.entries[args.url]
             if args.command == ROUTE:
@@ -509,7 +558,7 @@ def main():
     observe.add_argument("url")
     observe.add_argument("rest")
     observe.add_argument("graphql")
-    for command in (ROUTE, DISPATCH, ATTACH, REQUEST, RECEIPT, COMPLETE, BLOCK):
+    for command in (ROUTE, AUTHORIZE, DISPATCH, ATTACH, REQUEST, RECEIPT, COMPLETE, BLOCK):
         action = commands.add_parser(command)
         action.add_argument("url")
         if command in (ATTACH, REQUEST, RECEIPT, COMPLETE):

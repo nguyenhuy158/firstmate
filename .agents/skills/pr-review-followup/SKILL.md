@@ -16,7 +16,11 @@ Use the active home's `FM_HOME` on every command.
 
 ## Supervisor workflow
 
-1. Run `list`, then `route <url>` for each queued entry from the wake.
+1. Run `list` and handle each `policy-required` intake before routing queued entries.
+   Verify the configured project's author scope, authorized intent and private destination instructions, then run `authorize <url>` to materialize its exact private policy through the normal supervisor.
+   This revalidates ownership, author, repository and head and copies only the configured project rule; do not invent a route or interpret a bare URL as authority.
+   A route or authority gap becomes a durable blocker through `block <url> <reason>`.
+   Run `route <url>` for each queued entry.
    Routing reads ownership and the current forge head again, recognizes a current-head approval only with the existing park gate clean, and otherwise steers the one recorded owner or resumes its parked lane through the normal lifecycle owner.
    A live worker receives the worker workflow below through its durable inbox; a parked worker receives it in its relaunch note.
    Never independently dispatch or ping for a `watching` entry.
