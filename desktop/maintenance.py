@@ -109,8 +109,6 @@ def worker_jobs(home, machine):
     path = home / tasks.STATE_DIR / DATABASE
     if path.is_symlink():
         raise ValueError(FAILED)
-    if not path.exists():
-        return []
     with closing(
         sqlite3.connect(path.as_uri() + READ_ONLY, uri=True, timeout=WAIT)
     ) as db:

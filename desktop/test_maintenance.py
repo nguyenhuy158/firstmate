@@ -67,6 +67,18 @@ class MaintenanceTests(unittest.TestCase):
         with maintenance.admission(self.home, MINI) as allowed:
             self.assertFalse(allowed)
 
+    def test_missing_or_unreadable_jobs_never_confirms_idle(self):
+        maintenance.change(self.home, MINI, maintenance.PAUSE)
+        for source in (None, b"", b"invalid sqlite"):
+            with self.subTest(source=source):
+                if source is not None:
+                    self.db.write_bytes(source)
+                current = maintenance.collect(self.home, MINI)
+                self.assertTrue(current.get("maintenance_error"))
+                self.assertNotIn("in_flight", current)
+                if source is None:
+                    self.assertFalse(self.db.exists())
+
     def test_unconfirmed_visible_after_disconnect_and_no_unverified_idle(self):
         with closing(sqlite3.connect(self.db)) as db:
             with db:
