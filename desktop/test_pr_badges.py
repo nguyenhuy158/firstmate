@@ -56,6 +56,34 @@ class TestBadges(unittest.TestCase):
         commit["statusCheckRollup"] = None
         self.assertEqual(badges.summarize(self.repo)["ci"], "NONE")
 
+    def test_only_required_status_and_check_run_gate_merge(self):
+        self.pr["mergeStateStatus"] = "UNSTABLE"
+        optional = dict(isRequired=False, status="COMPLETED", conclusion="FAILURE")
+        required = dict(isRequired=True, state="SUCCESS")
+        contexts = dict(totalCount=2, nodes=[optional, required])
+        commit = self.pr["commits"]["nodes"][0]["commit"]
+        commit["statusCheckRollup"] = dict(state="FAILURE", contexts=contexts)
+        self.assertEqual(badges.summarize(self.repo)["ci"], "SUCCESS")
+        self.check("READY")
+        required.update(state="FAILURE")
+        self.assertEqual(badges.summarize(self.repo)["ci"], "FAILURE")
+        self.check("CHECKS")
+        required.clear()
+        required.update(isRequired=True, status="IN_PROGRESS", conclusion=None)
+        self.assertEqual(badges.summarize(self.repo)["ci"], "PENDING")
+        self.check("CHECKS")
+        required.update(status="COMPLETED", conclusion="TIMED_OUT")
+        self.assertEqual(badges.summarize(self.repo)["ci"], "FAILURE")
+        required.update(conclusion="NEUTRAL")
+        self.check("READY")
+        required.update(isRequired=False, conclusion="FAILURE")
+        self.check("READY")
+        self.pr.update(mergeStateStatus="BLOCKED")
+        self.check("BLOCKED")
+        contexts.update(totalCount=101)
+        self.assertEqual(badges.summarize(self.repo)["ci"], "UNKNOWN")
+        self.check("CHECKS")
+
     def test_incomplete_connections(self):
         for field in ("reviews", "reviewThreads"):
             self.pr[field]["totalCount"] = 110

@@ -43,6 +43,7 @@ mod dispatch;
 mod fleet;
 mod menubar;
 mod pr_badges;
+mod pr_merge;
 mod pr_reader;
 mod reviews;
 mod settings;
@@ -571,6 +572,7 @@ mod tests {
             ("park", Page::Park),
             ("health", Page::Health),
             ("pr-description", Page::Health),
+            ("pr-merge", Page::Health),
             ("pr-diff", Page::Health),
             ("pr-split", Page::Health),
             ("dispatch", Page::Dispatch),
@@ -584,6 +586,9 @@ mod tests {
             if matches!(name, "pr-description" | "pr-diff" | "pr-split") {
                 app.health.reader =
                     pr_reader::fixture(name != "pr-description", name == "pr-split");
+            }
+            if name == "pr-merge" {
+                app.health.reader = pr_reader::merge_fixture();
             }
             if name == "details" {
                 app.tasks = tasks::TaskView::fixture();

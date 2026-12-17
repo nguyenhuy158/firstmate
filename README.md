@@ -150,6 +150,8 @@ In Firstmate Desktop, choose **Đọc PR** in **PR Health** or **Park on review*
 **Cài đặt → Cache PR** shows the number of cached PR files and their combined size. Choose **Đo lại** to refresh the measurement.
 Desktop stores its preferences, PR cache, per-home dispatch receipts and update staging files in `~/.config/firstmate`. When first needed, it copies existing preferences, valid cache entries and receipt history from their former locations. The old copies remain available for recovery. Shared worker data stays in the selected Firstmate home.
 
+The CI badge stays green when only optional checks fail. Failed required checks block merging. When the badge shows **Có thể merge**, choose **Merge PR** to check the live GitHub account, write permission, CI, reviews and unresolved discussions. Verify the destination branch and commit, choose a method the repository allows, then select **Xác nhận merge** or **Hủy**. Firstmate checks again and submits the exact head SHA. If the result is uncertain, use **Đọc lại** to check GitHub before another attempt.
+
 The reader checks the active GitHub account before using a local copy. **Đọc lại** bypasses the five-minute cache. The app keeps up to 24 private files under `~/.config/firstmate/cache/pr-reader`, keyed by account, Firstmate home and PR. Each file holds up to 1 MiB of plain text, including private code if viewed. Expired entries are ignored after seven days and pruned on writes.
 
 In the optional Firstmate Desktop app, open **Giao việc** after restarting to see the selected home's dispatch receipts under **Biên nhận gửi**.
