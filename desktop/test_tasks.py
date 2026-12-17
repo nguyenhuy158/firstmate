@@ -66,6 +66,17 @@ class TaskTest(unittest.TestCase):
             [1700000100, 1700000050, 1700000030],
         )
 
+    def test_skew_is_checked_within_each_source(self):
+        (self.state / "task-1.status").write_text("working [at=1700000030]: note\n")
+        self.summary["queued"] = [
+            {"id": "task-1", "started_epoch": 1700000100, "completed_epoch": 1700000200}
+        ]
+        self.assertFalse(self.local_rows()["task-1"]["skewed"])
+        self.summary["queued"] = [
+            {"id": "task-1", "assigned_epoch": 1700000200, "received_epoch": 1700000100}
+        ]
+        self.assertTrue(self.local_rows()["task-1"]["skewed"])
+
     def test_states_details_and_sanitized_log(self):
         (self.state / "task-1.meta").write_text("branch=feat/catalog\n")
         (self.state / "task-1.status").write_text(

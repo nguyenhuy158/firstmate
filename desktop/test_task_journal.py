@@ -11,7 +11,7 @@ MINI = "vm-mini"
 SHARED = "vm-techcoop"
 
 
-def task(now, machine=MINI, state=t.WORKING, events=()):
+def task(now, machine=MINI, state=t.WORKING, events=(), skewed=False):
     return dict(
         id="search",
         machine=machine,
@@ -28,6 +28,7 @@ def task(now, machine=MINI, state=t.WORKING, events=()):
         stale=False,
         unverified=False,
         timeline=[(key, BASE + stamp) for key, stamp in events],
+        skewed=skewed,
     )
 
 
@@ -101,15 +102,21 @@ class JournalTest(unittest.TestCase):
 
     def test_clock_skew_between_milestones_never_implies_wait(self):
         events = [(t.ASSIGNED, 200), (t.RECEIVED, 100)]
-        report = self.read(400, task(400, state=t.QUEUED, events=events))
+        report = self.read(400, task(400, state=t.QUEUED, events=events, skewed=True))
         self.assertTrue(all(e["duration"] is None for e in report["events"]))
         self.assertTrue(all(not e["measured"] for e in report["events"]))
         self.assertEqual(report["cards"][0]["alert"], "")
 
     def test_missing_or_skewed_stamps_never_imply_duration(self):
         events = [(t.WORKING, 100), (t.DONE, 80)]
-        report = self.read(105, task(105, state=t.DONE, events=events))
+        report = self.read(105, task(105, state=t.DONE, events=events, skewed=True))
         self.assertTrue(all(e["duration"] is None for e in report["events"]))
+
+    def test_older_status_history_after_row_milestones_is_still_measured(self):
+        events = [(t.WORKING, 200), (t.DONE, 300), (t.WORKING, 100)]
+        report = self.read(400, task(400, state=t.DONE, events=events))
+        self.assertTrue(all(e["measured"] for e in report["events"]))
+        self.assertIn(100, [e["duration"] for e in report["events"]])
 
     def test_no_progress_sleep_gap_network_and_recovery(self):
         self.read(0, task(0))

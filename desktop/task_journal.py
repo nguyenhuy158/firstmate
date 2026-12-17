@@ -23,6 +23,7 @@ MACHINE = "machine"
 WORKER = t.WORKER
 EPOCH = "epoch"
 TIMELINE = "timeline"
+SKEWED = "skewed"
 OBSERVED = "observed"
 UPDATED = "updated"
 EVENT = "event"
@@ -126,8 +127,7 @@ def observe(db, old, card, now):
         card[WORKER],
     )
     awaiting = False if new_attempt else old.awaiting
-    timed = [stamp for _, stamp in events]
-    consistent = timed == sorted(timed) and all(0 < stamp <= now for stamp in timed)
+    consistent = not card.get(SKEWED) and all(0 < stamp <= now for _, stamp in events)
     progress = 0 if new_attempt else old.progress
     for verb, stamp in events:
         if not stamp:

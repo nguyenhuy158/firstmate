@@ -131,12 +131,18 @@ def timestamp(epoch):
     return ""
 
 
+def in_order(events):
+    stamps = [stamp for _, stamp in events]
+    return stamps == sorted(stamps)
+
+
 def timeline(home, task, row, local):
     events = []
     for key, verb in MILESTONES.items():
         epoch = row.get(key)
         if key in row:
             events.append((verb, epoch if timestamp(epoch) else 0))
+    milestones = list(events)
     if local:
         lines = local_read(home, Path(STATE_DIR) / (task + STATUS)).splitlines()
         for line in lines:
@@ -146,7 +152,9 @@ def timeline(home, task, row, local):
             stamp = STAMP.search(event[0])
             epoch = int(stamp[1]) if stamp else 0
             events.append((event[1], epoch if timestamp(epoch) else 0))
-    return list(dict.fromkeys(events))[-HISTORY_LIMIT:]
+    statuses = events[len(milestones) :]
+    skewed = not (in_order(milestones) and in_order(statuses))
+    return list(dict.fromkeys(events))[-HISTORY_LIMIT:], skewed
 
 
 def latest(events):
@@ -231,7 +239,7 @@ def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[di
             project = project or match[1]
         else:
             url = ""
-        events = timeline(home, task, row, local)
+        events, skewed = timeline(home, task, row, local)
         event, last = latest(events)
         updated = timestamp(last)
         worker = row.get(WORKER) or meta.get(ENDPOINT) or task
@@ -259,6 +267,7 @@ def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[di
                 epoch=generated if observed else 0,
                 worker=worker,
                 timeline=events,
+                skewed=skewed,
                 event=event,
                 stale=stale and row[STATE] == UNKNOWN,
                 unverified=not verified and row[STATE] == UNKNOWN,
