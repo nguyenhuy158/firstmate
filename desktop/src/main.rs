@@ -41,13 +41,17 @@ const EMPTY: &str = "—";
 
 mod dispatch;
 mod fleet;
+mod healthcheck;
+mod maintenance;
 mod menubar;
 mod pr_badges;
 mod pr_merge;
 mod pr_reader;
 mod projects;
+mod quota;
 mod reviews;
 mod settings;
+mod slots;
 mod tasks;
 mod updates;
 use fleet::{Drill, Event, Machine, PRIMARY, Snapshot};
@@ -90,7 +94,21 @@ fn amount(number: Option<f32>) -> String {
         .unwrap_or_else(|| EMPTY.into())
 }
 
-fn machine(ui: &mut Ui<'_>, m: &Machine, tasks: &[tasks::Task]) {
+#[derive(Default)]
+struct Controls {
+    maintenance: maintenance::Maintenance,
+    slots: slots::Slots,
+    checks: healthcheck::Checks,
+}
+
+fn machine(
+    ui: &mut Ui<'_>,
+    m: &Machine,
+    tasks: &[tasks::Task],
+    machines: &[Machine],
+    controls: &mut Controls,
+    home: PathBuf,
+) {
     let (title, icon) = match m.home.as_str() {
         PRIMARY => ("MacBook", IconName::Laptop),
         MINI => ("Mini", IconName::Cpu),
@@ -111,6 +129,8 @@ fn machine(ui: &mut Ui<'_>, m: &Machine, tasks: &[tasks::Task]) {
                 ui.badge("Dữ liệu cũ").warning();
             } else if m.home == PRIMARY {
                 ui.badge("Điều phối").primary();
+            } else if m.maintenance {
+                ui.badge(maintenance::BADGE).warning();
             } else if m.verdict.admit {
                 ui.badge(
                     m.verdict
@@ -136,6 +156,11 @@ fn machine(ui: &mut Ui<'_>, m: &Machine, tasks: &[tasks::Task]) {
                 );
                 ui.text(last).muted().text_sm();
             }
+            controls.checks.button(ui, &home, &m.home);
+            if m.maintenance {
+                ui.badge(maintenance::BADGE).warning();
+            }
+            controls.maintenance.show(ui, m, tasks, home);
             return;
         }
         let p = &m.pressure;
@@ -196,6 +221,10 @@ fn machine(ui: &mut Ui<'_>, m: &Machine, tasks: &[tasks::Task]) {
                 ui.text(reason).w_fill().text_sm().muted();
             }
         }
+        controls.slots.card(ui, m, home.clone());
+        controls.checks.button(ui, &home, &m.home);
+        quota::show(ui, m, machines);
+        controls.maintenance.show(ui, m, tasks, home);
         if m.tasks_ok == Some(false) {
             ui.badge("Thiếu dữ liệu phiên").warning();
         }
@@ -240,6 +269,7 @@ struct Dashboard {
     park: reviews::Panel,
     health: reviews::Panel,
     settings: settings::Settings,
+    controls: Controls,
     updates: updates::Updates,
 }
 impl Dashboard {
@@ -260,6 +290,11 @@ impl Dashboard {
         });
     }
     fn poll(&mut self) {
+        if self.controls.maintenance.poll(&mut self.data) | self.controls.slots.poll(&mut self.data)
+        {
+            self.receiver = None;
+            self.updated = None;
+        }
         while let Some(rx) = &self.receiver {
             let ok = match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -282,10 +317,24 @@ impl Dashboard {
             }
             return;
         }
+        self.controls.slots.show(
+            ui,
+            self.settings.home(),
+            &self.data.machines,
+            self.dispatch.busy(),
+        );
+        self.controls.checks.details(ui, &self.data.machines);
         for row in self.data.machines.chunks(COLUMNS) {
             ui.row().w_fill().items_stretch().gap(GAP).children(|ui| {
                 for m in row {
-                    machine(ui, m, &self.data.tasks);
+                    machine(
+                        ui,
+                        m,
+                        &self.data.tasks,
+                        &self.data.machines,
+                        &mut self.controls,
+                        self.settings.home(),
+                    );
                 }
             });
         }
@@ -449,6 +498,9 @@ impl App for Dashboard {
                 .gap(SECTION)
                 .children(|ui| match self.page {
                     Page::Fleet => self.overview(ui),
+                    Page::Settings | Page::Updates | Page::Dispatch if self.controls.slots.busy() || self.controls.maintenance.busy() => {
+                        ui.alert("Chờ xác minh thay đổi trên máy.").warning();
+                    }
                     Page::Projects => self.projects.show(ui,self.settings.home()),
                     Page::Settings | Page::Updates | Page::Dispatch if self.projects.busy() => {
                         ui.alert("Chờ lưu dự án trước khi chuyển thao tác.").warning();
@@ -473,6 +525,7 @@ impl App for Dashboard {
                         {
                             self.receiver = None;
                             self.data = Snapshot::default();
+                            self.controls = Controls::default();
                             self.projects = projects::Projects::default();
                             self.badges = pr_badges::Cache::default();
                             self.park=reviews::Panel::default();
@@ -517,9 +570,14 @@ mod tests {
             };
             data.accept(Event::Machine{home:home.into(),value:json!({
                 "online":true,"checked":fleet::now(),"lanes":{"count":registered},
+                "cap":{"status":"ok","target":registered + 1},
                 "pressure":{"avail_gb":memory,"total_gb":ram,"load1":load,"disks":[{"free_gb":disk}]},
                 "verdict":{"free_lanes":free,"admit":free>0,"reasons":reasons}
             })});
+            data.accept(Event::Quota {
+                home: home.into(),
+                value: Some(quota::fixture(home)),
+            });
             data.accept(Event::Tasks {
                 home: home.into(),
                 value: Some(
@@ -590,6 +648,8 @@ mod tests {
             ("project-add", Page::Projects),
             ("dispatch", Page::Dispatch),
             ("overview", Page::Fleet),
+            ("slots", Page::Fleet),
+            ("checks", Page::Fleet),
             ("details", Page::Fleet),
             ("drills", Page::Drills),
             ("settings", Page::Settings),
@@ -610,6 +670,18 @@ mod tests {
                 app.tasks = tasks::TaskView::fixture();
             }
 
+            if name == "overview" || name == "dispatch" {
+                for m in &mut app.data.machines {
+                    m.maintenance = m.home == SHARED;
+                }
+            }
+            if name == "slots" {
+                app.controls.slots = slots::fixture();
+            }
+            if name == "checks" {
+                app.controls.slots = slots::Slots::default();
+                app.controls.checks = healthcheck::fixture();
+            }
             let mut frame = cpui::Offscreen::new(WINDOW.0 as f32, WINDOW.1 as f32, 1.0).unwrap();
             let mut context = cpui::Context::new(Theme::dark());
             context.frame(&mut frame, &mut app);

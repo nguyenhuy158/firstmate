@@ -36,7 +36,14 @@ pub struct Machine {
     pub online: bool,
     pub error: String,
     pub checked: u64,
+    pub maintenance: bool,
+    pub maintenance_error: bool,
+    pub since: Option<u64>,
+    pub in_flight: Vec<String>,
+    #[serde(skip)]
+    pub quota: Vec<crate::quota::Quota>,
     pub lanes: Lanes,
+    pub cap: crate::slots::Cap,
     pub pressure: Pressure,
     pub verdict: Verdict,
     #[serde(skip)]
@@ -92,6 +99,10 @@ pub enum Event {
         home: String,
         value: serde_json::Value,
     },
+    Quota {
+        home: String,
+        value: Option<Vec<crate::quota::Quota>>,
+    },
     Tasks {
         home: String,
         value: Option<Vec<Task>>,
@@ -140,6 +151,11 @@ impl Snapshot {
                     }
                     machine.home = home;
                     *entry = machine;
+                }
+            }
+            Event::Quota { home, value } => {
+                if let Some(entry) = self.machines.iter_mut().find(|m| m.home == home) {
+                    entry.quota = value.unwrap_or_default();
                 }
             }
             Event::Tasks { home, value } => {

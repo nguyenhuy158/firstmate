@@ -55,7 +55,10 @@ fn menu(machines: &[Machine]) -> Menu {
             STALE
         } else {
             online += 1;
-            if machine.home == PRIMARY {
+            if machine.maintenance {
+                warning = true;
+                crate::maintenance::BADGE
+            } else if machine.home == PRIMARY {
                 COORDINATOR
             } else if machine.verdict.admit {
                 AVAILABLE
@@ -65,6 +68,9 @@ fn menu(machines: &[Machine]) -> Menu {
             }
         };
         let mut row = format!("{name}{SEPARATOR}{state}");
+        if machine.maintenance && state != crate::maintenance::BADGE {
+            row.push_str(&format!("{SEPARATOR}{}", crate::maintenance::BADGE));
+        }
         if matches!(state, AVAILABLE | BLOCKED | COORDINATOR) {
             if state == AVAILABLE
                 && let Some(free) = machine.verdict.free_lanes

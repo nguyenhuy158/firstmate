@@ -57,6 +57,11 @@ fn state_label(state: &str) -> &'static str {
 }
 
 impl Task {
+    pub fn pending_for_maintenance(&self) -> Option<&str> {
+        (!self.confirmed() || !matches!(self.state.as_str(), DONE | RESOLVED | FAILED | QUEUED))
+            .then_some(self.id.as_str())
+    }
+
     pub fn machine(&self) -> &str {
         &self.machine
     }

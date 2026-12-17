@@ -120,7 +120,7 @@ def latest_event(home, task):
     return "", ""
 
 
-def collect(home: Path, machine: str, run, bin_dir: Path) -> list[dict]:
+def collect(home: Path, machine: str, run, bin_dir: Path, after=None) -> list[dict]:
     if not HANDLE.fullmatch(machine):
         raise ValueError("Invalid machine")
     local = machine == LOCAL
@@ -143,6 +143,8 @@ def collect(home: Path, machine: str, run, bin_dir: Path) -> list[dict]:
     observed = timestamp(generated)
     stale = not observed or time.time() - generated > MAX_AGE
     verified = summary.get(VALID) is True
+    if after is not None and (stale or not verified or generated <= after):
+        raise ValueError("No verified summary after maintenance started")
     rows = {}
     for group, default in GROUPS:
         items = summary.get(group, [])

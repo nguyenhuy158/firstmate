@@ -26,6 +26,10 @@ ERROR = "error"
 CHECKED = "checked"
 VERDICT = "verdict"
 ADMIT = "admit"
+CAP = "cap"
+STATUS = "status"
+INVALID = "invalid"
+INVALID_EXIT = 1
 INVALID_ID = "Mã máy không hợp lệ."
 NO_SESSION = "Không tìm thấy phiên làm việc."
 INACTIVE = "Phiên làm việc không hoạt động."
@@ -53,21 +57,37 @@ def discover(home: Path) -> list[str]:
     return list(machines)
 
 
-def inspect_host(machine: str, run, bin_dir: Path) -> dict:
-    def failure(reason):
-        return {ONLINE: False, ERROR: reason, CHECKED: int(time.time())}
+def failure(reason):
+    return {ONLINE: False, ERROR: reason, CHECKED: int(time.time())}
 
+
+def inspect_host(machine: str, run, bin_dir: Path) -> dict:
     if not IDENTIFIER.fullmatch(machine):
         return failure(INVALID_ID)
+    if machine == PRIMARY:
+        return capacity(machine, run, bin_dir / CAPACITY, JSON_FLAG)
+    remote = bin_dir / REMOTE
     try:
-        if machine == PRIMARY:
-            raw = run(bin_dir / CAPACITY, JSON_FLAG)
-        else:
-            remote = bin_dir / REMOTE
-            state = run(remote, machine, CONTROL, STATE, machine)
-            if state != ALIVE:
-                return failure(NO_SESSION if state == MISSING else INACTIVE)
-            raw = run(remote, machine, CAPACITY, JSON_FLAG)
+        state = run(remote, machine, CONTROL, STATE, machine)
+    except (subprocess.TimeoutExpired, TimeoutError):
+        return failure(TIMEOUT)
+    except (subprocess.SubprocessError, OSError):
+        return failure(OFFLINE)
+    if state != ALIVE:
+        return failure(NO_SESSION if state == MISSING else INACTIVE)
+    return capacity(machine, run, remote, machine, CAPACITY, JSON_FLAG)
+
+
+def capacity(machine, run, *args):
+    failed = False
+    try:
+        try:
+            raw = run(*args)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != INVALID_EXIT or not exc.stdout:
+                raise
+            raw = exc.stdout
+            failed = True
         payload = json.loads(raw)
     except (subprocess.TimeoutExpired, TimeoutError):
         return failure(TIMEOUT)
@@ -81,5 +101,10 @@ def inspect_host(machine: str, run, bin_dir: Path) -> dict:
         return failure(WRONG_HOME)
     verdict = payload.get(VERDICT)
     if not isinstance(verdict, dict) or not isinstance(verdict.get(ADMIT), bool):
+        return failure(INVALID_DATA)
+    cap = payload.get(CAP)
+    if failed and (
+        not isinstance(cap, dict) or cap.get(STATUS) != INVALID or verdict[ADMIT]
+    ):
         return failure(INVALID_DATA)
     return {**payload, ONLINE: True, ERROR: "", CHECKED: int(time.time())}

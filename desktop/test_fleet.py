@@ -61,6 +61,8 @@ class StreamTest(unittest.TestCase):
             patch.object(fleet.hosts, "inspect_host", side_effect=probe),
             patch.object(fleet, "query", side_effect=TimeoutError()),
             patch.object(fleet.tasks, "collect", side_effect=collect),
+            patch.object(fleet.maintenance, "collect", return_value={}),
+            patch.object(fleet.quota, "collect", return_value=[]),
         ):
             events = list(fleet.snapshot_events())
         self.assertEqual(events[0]["value"], ["main", *machines])
