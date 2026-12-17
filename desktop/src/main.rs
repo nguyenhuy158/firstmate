@@ -43,6 +43,7 @@ mod dispatch;
 mod fleet;
 mod menubar;
 mod pr_badges;
+mod pr_reader;
 mod reviews;
 mod settings;
 mod tasks;
@@ -565,6 +566,8 @@ mod tests {
         for (name, page) in [
             ("park", Page::Park),
             ("health", Page::Health),
+            ("pr-description", Page::Health),
+            ("pr-diff", Page::Health),
             ("dispatch", Page::Dispatch),
             ("overview", Page::Fleet),
             ("details", Page::Fleet),
@@ -573,6 +576,9 @@ mod tests {
             ("updates", Page::Updates),
         ] {
             app.page = page;
+            if matches!(name, "pr-description" | "pr-diff") {
+                app.health.reader = pr_reader::fixture(name == "pr-diff");
+            }
             if name == "details" {
                 app.tasks = tasks::TaskView::fixture();
             }

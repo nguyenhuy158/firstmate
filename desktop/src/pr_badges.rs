@@ -152,7 +152,15 @@ pub struct Cache {
 }
 
 impl Cache {
+    pub fn head(&self, url: &str) -> &str {
+        self.entries
+            .get(url)
+            .and_then(|entry| entry.value.as_ref())
+            .map_or("", |data| data.head.as_str())
+    }
+
     pub fn invalidate(&mut self) {
+        self.pending = None;
         self.entries.clear();
     }
     fn receive(&mut self) {

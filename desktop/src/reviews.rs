@@ -1,4 +1,5 @@
 use crate::pr_badges::Cache;
+use crate::pr_reader::Reader;
 use crate::{CARD_SIZE, GAP, Machine, PRIMARY, REFRESH, SMALL, python};
 use cpui::Ui;
 use serde::Deserialize;
@@ -17,8 +18,8 @@ const HEALTH_MODE: &str = "health";
 const HOME: &str = "FM_HOME";
 const SEP: &str = "   ·   ";
 const FILTER_WIDTH: i32 = 218;
-const PR_WIDTH: i32 = 271;
-const TASK_WIDTH: i32 = 219;
+const PR_WIDTH: i32 = 235;
+const TASK_WIDTH: i32 = 175;
 const HOST_WIDTH: i32 = 142;
 const OPEN: &str = "/usr/bin/open";
 const MINUTE: u64 = 60;
@@ -93,6 +94,7 @@ impl Row {
         expanded: &mut Option<(String, String)>,
         kind: Kind,
         badges: &Cache,
+        reader: &mut Reader,
     ) {
         let key = (&self.task, &self.url);
         let open = expanded
@@ -128,7 +130,10 @@ impl Row {
             {
                 *expanded = (!open).then(|| (self.task.clone(), self.url.clone()));
             }
-            if !self.url.is_empty() && ui.button("Mở PR").small().outline().clicked() {
+            if !self.url.is_empty() && ui.button("Đọc PR").small().primary().clicked() {
+                reader.open(&self.url);
+            }
+            if !self.url.is_empty() && ui.button("GitHub").small().outline().clicked() {
                 let url = self.url.clone();
                 thread::spawn(move || {
                     let _ = std::process::Command::new(OPEN).arg(url).status();
@@ -277,6 +282,8 @@ impl Report {
 }
 
 pub struct Panel {
+    pub(crate) reader: Reader,
+    address: String,
     machine: String,
     pending: Option<Receiver<Option<Report>>>,
     report: Option<Report>,
@@ -298,6 +305,8 @@ impl Default for Panel {
             history: false,
             explain: false,
             expanded: None,
+            reader: Reader::default(),
+            address: String::new(),
         }
     }
 }
@@ -343,6 +352,9 @@ impl Panel {
         badges: &mut Cache,
     ) {
         self.poll();
+        if self.reader.show(ui, &home, badges) {
+            return;
+        }
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().w_fill().gap(SMALL).items_center().children(|ui| {
                 ui.text(kind.title()).font_semibold().text_size(CARD_SIZE);
@@ -396,6 +408,12 @@ impl Panel {
             } else if self.pending.is_none() {
                 ui.alert(READ_ERROR).warning();
             }
+            ui.row().w_fill().gap(SMALL).items_center().children(|ui|{
+                ui.text_input(&mut self.address).w_fill().placeholder("Dán liên kết GitHub PR để đọc mà không đăng ký theo dõi");
+                if ui.button("Đọc từ liên kết").outline().disabled(self.address.trim().is_empty()).clicked(){
+                    self.reader.open(&self.address);
+                }
+            });
             if self.explain {
                 ui.separator();
                 ui.text("Badge GitHub dùng commit mới nhất, đếm người duyệt trên commit đó và luồng review chưa xử lý. Dấu ? là thiếu dữ liệu. GitHub kiểm tra lại quyền và quy tắc khi merge.").text_sm().w_fill();
@@ -447,7 +465,7 @@ impl Panel {
             let mut found = false;
             for row in visible {
                 found = true;
-                row.show(ui, &mut self.expanded, kind, badges);
+                row.show(ui, &mut self.expanded, kind, badges, &mut self.reader);
             }
             if !found {
                 ui.text("Không có bản ghi phù hợp trên máy này.").muted();
