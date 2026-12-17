@@ -74,6 +74,21 @@ class MergeTests(unittest.TestCase):
             dict(pullRequestId="id1", expectedHeadOid=HEAD, mergeMethod="SQUASH"),
         )
 
+    def test_optional_failures_are_green_but_required_rechecked_on_submit(self):
+        self.pr["mergeStateStatus"] = "UNSTABLE"
+        check = dict(isRequired=False, status="COMPLETED", conclusion="FAILURE")
+        commit = self.pr["commits"]["nodes"][0]["commit"]
+        commit["statusCheckRollup"] = dict(
+            state="FAILURE", contexts=dict(totalCount=1, nodes=[check])
+        )
+        self.assertIn("plan", self.check())
+        check.update(isRequired=True)
+        self.assertIn("error", self.confirm())
+        self.write.assert_not_called()
+        check.update(isRequired=False)
+        self.assertTrue(self.confirm()["merged"])
+        self.write.assert_called_once()
+
     def test_blocked_states_never_write(self):
         for change in (
             dict(isDraft=True),

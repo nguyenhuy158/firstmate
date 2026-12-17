@@ -33,6 +33,17 @@ COMMIT = "commit"
 COMMITS = "commits"
 OID = "oid"
 CHECKS = "statusCheckRollup"
+CONTEXTS = "contexts"
+REQUIRED = "isRequired"
+STATUS = "status"
+CONCLUSION = "conclusion"
+COMPLETED = "COMPLETED"
+FAILED = "FAILURE"
+PENDING = "PENDING"
+UNSTABLE = "UNSTABLE"
+PASSING = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+FAILING = {"FAILURE", "ERROR", "ACTION_REQUIRED", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "STALE"}
+
 APPROVED = "APPROVED"
 OPEN = "OPEN"
 UNKNOWN = "UNKNOWN"
@@ -49,13 +60,18 @@ CONFLICT = "CONFLICTING"
 ALLOWED = {"MERGEABLE"}
 CLOSED_STATES = {"CLOSED", "MERGED"}
 REVIEW_BLOCKS = {"CHANGES_REQUESTED", "REVIEW_REQUIRED"}
-BRANCH_BLOCKS = {"BEHIND", "BLOCKED", "DIRTY", "UNSTABLE", "HAS_HOOKS"}
+BRANCH_BLOCKS = {"BEHIND", "BLOCKED", "DIRTY", "HAS_HOOKS"}
 SHORT = 10
 FIELDS = """
 state headRefOid isDraft mergeable mergeStateStatus reviewDecision
 reviews:latestOpinionatedReviews(first:100){totalCount nodes{state author{login} commit{oid}}}
 reviewThreads(first:100){totalCount nodes{isResolved}}
-commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}
+commits(last:1){nodes{commit{oid statusCheckRollup{
+ state contexts(first:100){totalCount nodes{
+  ... on CheckRun{status conclusion isRequired(pullRequestNumber:%s)}
+  ... on StatusContext{state isRequired(pullRequestNumber:%s)}
+ }}
+}}}}
 """
 ALIAS = "item"
 QUERY_TEMPLATE = """
@@ -65,7 +81,43 @@ QUERY_TEMPLATE = """
 """
 
 
-def merge_status(pr, permission, ci, unresolved, approvals):
+def fields_for(number):
+    return FIELDS % (number, number)
+
+
+def required_ci(checks):
+    if checks is None:
+        return NONE
+    if checks[STATE] == SUCCESS:
+        return SUCCESS
+    contexts = checks.get(CONTEXTS)
+    if not contexts:
+        return UNKNOWN
+    uncertain = not complete(contexts) or not contexts[NODES]
+    pending = False
+    for item in contexts[NODES]:
+        if not item or not isinstance(item.get(REQUIRED), bool):
+            uncertain = True
+            continue
+        if not item[REQUIRED]:
+            continue
+        if STATE in item:
+            outcome = item[STATE]
+        elif item.get(STATUS) == COMPLETED:
+            outcome = item.get(CONCLUSION)
+        else:
+            pending = True
+            continue
+        if outcome in FAILING:
+            return FAILED
+        if outcome not in PASSING:
+            pending = True
+    if uncertain:
+        return UNKNOWN
+    return PENDING if pending else SUCCESS
+
+
+def merge_status(pr, permission, ci, unresolved, approvals, optional_only):
     if pr[STATE] in CLOSED_STATES:
         return pr[STATE]
     if pr[STATE] != OPEN:
@@ -88,7 +140,7 @@ def merge_status(pr, permission, ci, unresolved, approvals):
         return OLD_REVIEW_STATUS
     if (
         permission in WRITERS
-        and pr[MERGE] == CLEAN
+        and (pr[MERGE] == CLEAN or (pr[MERGE] == UNSTABLE and optional_only))
         and pr[MERGEABLE] in ALLOWED
         and pr[DECISION] in (None, APPROVED)
         and pr[DRAFT] is False
@@ -110,7 +162,7 @@ def summarize(repo):
     if not head or latest[OID] != head:
         return None
     checks = latest[CHECKS]
-    ci = NONE if checks is None else checks[STATE]
+    ci = required_ci(checks)
     threads = pr[THREADS]
     unresolved = None
     if complete(threads) and all(isinstance(t[RESOLVED], bool) for t in threads[NODES]):
@@ -132,7 +184,10 @@ def summarize(repo):
         ci=ci,
         threads=unresolved,
         approvals=approvals,
-        merge=merge_status(pr, repo[PERMISSION], ci, unresolved, approvals),
+        merge=merge_status(
+            pr, repo[PERMISSION], ci, unresolved, approvals,
+            ci == SUCCESS and checks[STATE] != SUCCESS,
+        ),
     )
 
 
@@ -165,7 +220,7 @@ def fetch(urls):
             aliases[alias] = url
             fields.append(
                 QUERY_TEMPLATE
-                % (alias, json.dumps(owner), json.dumps(repo), number, FIELDS)
+                % (alias, json.dumps(owner), json.dumps(repo), number, fields_for(number))
             )
     if not fields:
         return {}

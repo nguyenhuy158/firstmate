@@ -93,7 +93,12 @@ def handle(action, url, head, *args):
     if not match or not SHA.fullmatch(head) or action not in (CHECK, CONFIRM):
         return dict(error=INVALID)
     owner, name, number = match.groups()
-    fields = DETAIL % (json.dumps(owner), json.dumps(name), number, badges.FIELDS)
+    fields = DETAIL % (
+        json.dumps(owner),
+        json.dumps(name),
+        number,
+        badges.fields_for(number),
+    )
     info = badges.query(fields)
     viewer = info[VIEWER][badges.LOGIN]
     repo = info[REPO]
