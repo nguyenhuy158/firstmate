@@ -1,0 +1,44 @@
+== 1 check, optional CI fails (expect plan SQUASH+REBASE, no WRITE)
+$ python3 -I pr_merge.py...
+{"plan": {"viewer": "dev", "node": "id1", "base": "main", "methods": ["SQUASH", "REBASE"]}}
+
+== 2 confirm SQUASH
+$ python3 -I pr_merge.py...
+{"merged": true}
+
+log (expect READ,READ,READ,WRITE):
+READ
+READ
+WRITE
+== 3 required CI fail
+$ env CTX=reqfail python3...
+{"error": "CI ch\u01b0a th\u00e0nh c\u00f4ng. Ch\u1edd ki\u1ec3m tra xong r\u1ed3i th\u1eed l\u1ea1i."}
+
+== 4 stale head
+$ env HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb python3...
+{"error": "PR, t\u00e0i kho\u1ea3n ho\u1eb7c ph\u01b0\u01a1ng th\u1ee9c \u0111\u00e3 thay \u0111\u1ed5i. B\u1ea5m \u0110\u1ecdc l\u1ea1i tr\u01b0\u1edbc khi merge."}
+
+== 5 no permission
+$ env PERM=READ python3...
+{"error": "T\u00e0i kho\u1ea3n GitHub kh\u00f4ng c\u00f3 quy\u1ec1n merge."}
+
+== 6 disabled method MERGE
+$ python3 -I pr_merge.py...
+{"error": "PR, t\u00e0i kho\u1ea3n ho\u1eb7c ph\u01b0\u01a1ng th\u1ee9c \u0111\u00e3 thay \u0111\u1ed5i. B\u1ea5m \u0110\u1ecdc l\u1ea1i tr\u01b0\u1edbc khi merge."}
+
+== 7 wrong viewer
+$ python3 -I pr_merge.py...
+{"error": "PR, t\u00e0i kho\u1ea3n ho\u1eb7c ph\u01b0\u01a1ng th\u1ee9c \u0111\u00e3 thay \u0111\u1ed5i. B\u1ea5m \u0110\u1ecdc l\u1ea1i tr\u01b0\u1edbc khi merge."}
+
+log 3-7 (expect no WRITE):
+READ
+READ
+READ
+READ
+READ
+== 8 write fails -> unknown
+$ env WMODE=fail python3...
+{"error": "Ch\u01b0a x\u00e1c minh \u0111\u01b0\u1ee3c k\u1ebft qu\u1ea3. Ki\u1ec3m tra l\u1ea1i tr\u1ea1ng th\u00e1i PR tr\u01b0\u1edbc khi th\u1eed ti\u1ebfp."}
+
+log (expect exactly one WRITE):
+1
