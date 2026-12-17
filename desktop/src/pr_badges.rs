@@ -152,6 +152,13 @@ pub struct Cache {
 }
 
 impl Cache {
+    pub fn ready_to_merge(&self, url: &str) -> bool {
+        self.entries
+            .get(url)
+            .and_then(|entry| entry.value.as_ref())
+            .is_some_and(|summary| matches!(summary.merge, Merge::Ready))
+    }
+
     pub fn head(&self, url: &str) -> &str {
         self.entries
             .get(url)

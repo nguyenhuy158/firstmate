@@ -67,6 +67,7 @@ const SECTIONS: [(Section, &str); 2] = [(Section::Description, "Mô tả"), (Sec
 
 #[derive(Default)]
 pub struct Reader {
+    merge: crate::pr_merge::Merge,
     url: String,
     pending: Option<Receiver<Option<Response>>>,
     response: Response,
@@ -399,6 +400,7 @@ impl Reader {
             return false;
         }
         self.poll();
+        self.merge.poll(badges);
         badges.update(ui, std::iter::once(self.url.as_str()));
         let head = badges.head(&self.url);
         if self.pending.is_none() && self.response.data.is_none() && self.response.error.is_empty()
@@ -407,9 +409,16 @@ impl Reader {
         }
         let mut back = false;
         let mut refresh = false;
+        let mut check_merge = false;
+        let ready = badges.ready_to_merge(&self.url);
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().items_center().gap(SMALL).w_fill().children(|ui| {
-                back = ui.button("Quay lại").small().outline().clicked();
+                back = ui
+                    .button("Quay lại")
+                    .small()
+                    .outline()
+                    .disabled(self.merge.busy())
+                    .clicked();
                 ui.text(self.url.trim_start_matches(GITHUB).replace(PULL, ISSUE))
                     .font_semibold()
                     .truncate();
@@ -429,11 +438,21 @@ impl Reader {
                     .muted()
                     .text_sm();
                 }
+                if let Some(data) = &self.response.data
+                    && self.merge.available()
+                {
+                    check_merge = ui
+                        .button("Merge PR")
+                        .primary()
+                        .small()
+                        .disabled(self.pending.is_some() || !ready || !data.head.starts_with(head))
+                        .clicked();
+                }
                 refresh = ui
                     .button("Đọc lại")
                     .outline()
                     .small()
-                    .disabled(self.pending.is_some())
+                    .disabled(self.pending.is_some() || self.merge.busy())
                     .clicked();
             });
             if !self.response.error.is_empty() {
@@ -445,7 +464,8 @@ impl Reader {
             let Some(pull) = &self.response.data else {
                 return;
             };
-            if !head.is_empty() && !pull.head.starts_with(head) {
+            let changed = !head.is_empty() && !pull.head.starts_with(head);
+            if changed {
                 ui.alert(
                     "Commit của bản đang xem khác với trạng thái PR. Bấm Đọc lại để cập nhật.",
                 )
@@ -456,13 +476,25 @@ impl Reader {
                 .text_size(CARD_SIZE)
                 .w_fill()
                 .selectable();
+            badges.show(ui, &self.url);
+            if check_merge && ready && !back && !refresh && !changed {
+                self.merge.start(ui, &self.url, &pull.head);
+            }
+            self.merge.show(
+                ui,
+                &self.url,
+                &pull.head,
+                !ready || changed || self.pending.is_some() || refresh || back,
+            );
             ui.row().w_fill().items_center().gap(SMALL).children(|ui| {
                 ui.tabs(&mut self.section, &SECTIONS).line();
                 ui.spacer();
-                ui.text(pull.head.get(..SHORT_SHA).unwrap_or(&pull.head))
-                    .text_sm()
-                    .mono()
-                    .muted();
+                if head.is_empty() || changed {
+                    ui.text(pull.head.get(..SHORT_SHA).unwrap_or(&pull.head))
+                        .text_sm()
+                        .mono()
+                        .muted();
+                }
                 ui.text(format!("{} tệp", pull.changed_files)).text_sm();
                 summary(ui, pull.additions, pull.deletions);
             });
@@ -488,11 +520,21 @@ impl Reader {
                 ..Default::default()
             };
         } else if refresh {
+            self.merge = Default::default();
             self.start(ui, home, head, REFRESH);
             badges.invalidate();
         }
         true
     }
+}
+
+#[cfg(test)]
+pub fn merge_fixture() -> Reader {
+    let mut reader = fixture(false, false);
+    reader.url = "https://github.com/example/mobile/pull/86".into();
+    reader.response.data.as_mut().unwrap().head = "9e8e761227".into();
+    reader.merge = crate::pr_merge::fixture();
+    reader
 }
 
 #[cfg(test)]
