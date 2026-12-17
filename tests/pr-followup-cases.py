@@ -1,4 +1,5 @@
 import concurrent.futures
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -193,6 +194,34 @@ class FollowupTests(unittest.TestCase):
         self.owner()
         self.call("attach", URL, "external-review")
         self.assertEqual(self.row()["phase"], "watching")
+
+    def health_poll(self):
+        result = subprocess.run(["bash", str(self.tools / "bin/fm-pr-health.sh"), "poll"],
+                                env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def test_observation_refused_by_lock_is_retried_without_full_sweep(self):
+        self.health_poll()
+        self.assertEqual(self.call("list").stdout.strip() != "[]", True)
+        self.call("route", URL)
+        self.pr["head"]["sha"] = NEXT_HEAD
+        self.g["data"]["repository"]["pullRequest"]["headRefOid"] = NEXT_HEAD
+        self.write("pr.json", self.pr)
+        self.write("gql.json", self.g)
+        with (self.home / "state/.pr-review-followup.lock").open("a+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            refused = self.health_poll()
+        self.assertIn("observation refused", refused.stdout)
+        self.assertEqual(self.row()["head"], HEAD)
+        retried = self.health_poll()
+        self.assertNotIn("observation refused", retried.stdout)
+        self.assertEqual(self.row()["head"], NEXT_HEAD)
+        wake = (self.home / "state/.wake-queue").read_text()
+        self.health_poll()
+        self.assertEqual((self.home / "state/.wake-queue").read_text(), wake)
+        self.assertEqual(len(json.loads(self.call("list").stdout)), 1)
+        self.assertFalse(self.calls("fm-send.sh"))
 
     def test_live_owner_and_duplicate_sweeps_steer_once(self):
         self.owner()

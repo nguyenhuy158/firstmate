@@ -585,7 +585,10 @@ poll() {
     if [ -f "$CONFIG/pr-review-followup.json" ]; then
       FM_CONFIG_OVERRIDE="$CONFIG" python3 "$SCRIPT_DIR/fm-pr-followup.py" observe "$url" \
         "$read_dir/rest.json" "$read_dir/gql.json" \
-        || printf 'pr-review-followup: %s observation refused; inspect policy or forge evidence\n' "$url"
+        || {
+          printf 'pr-review-followup: %s observation refused; inspect policy or forge evidence\n' "$url"
+          printf '%s\n' "$url" >> "$TMP/unsettled"
+        }
     fi
     if [ "$(jq -r '.mergeable == null' "$read_dir/rest.json")" = true ] \
       || [ "$(jq -r '.retry // false' "$TMP/step.json")" = true ]; then
