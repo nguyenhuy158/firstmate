@@ -11,7 +11,11 @@ contents="$bundle/Contents"
 plist="$contents/Info.plist"
 icon=icon.icns
 resources="$contents/Resources"
-target_dir="${CARGO_TARGET_DIR:-$HOME/Library/Caches/Firstmate/cargo}"
+if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+  mise exec -- python3 -B -c 'import storage; storage.directory(storage.ROOT)'
+fi
+data_root="$HOME/.config/firstmate"
+target_dir="${CARGO_TARGET_DIR:-$data_root/build/cargo}"
 binary=firstmate-desktop
 if [[ -e "$bundle" || -L "$bundle" ]]; then
   [[ ! -L "$bundle" && $(plutil -extract CFBundleIdentifier raw "$plist") == "$bundle_id" ]] || exit 1
@@ -19,7 +23,7 @@ fi
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 mise exec -- cargo build --release --locked --target-dir "$target_dir"
 mkdir -p "$contents/MacOS" "$resources"
-install -m 644 dispatch.py fleet.py hosts.py pr_badges.py pr_reader.py reviews.py tasks.py updater.py "$resources/"
+install -m 644 dispatch.py fleet.py hosts.py pr_badges.py pr_reader.py reviews.py tasks.py storage.py updater.py "$resources/"
 install -m 644 "icons/$icon" "$resources/$icon"
 install -m 755 "$target_dir/release/$binary" "$contents/MacOS/$app_name"
 plutil -create xml1 "$plist"

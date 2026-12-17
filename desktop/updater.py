@@ -17,6 +17,11 @@ from urllib import request
 from urllib.parse import urlsplit
 import zipfile
 
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import storage
+
 REPO = "nguyenhuy158/firstmate"
 RELEASES = f"https://api.github.com/repos/{REPO}/releases?per_page=100"
 TAG_PREFIX = "desktop-v"
@@ -217,7 +222,7 @@ def apply(directory, pid, current, version):
     if (
         version_key(current) >= version_key(version)
         or pid <= 1
-        or directory.parent != TARGET.parent
+        or directory.parent != storage.directory(storage.UPDATES)
         or not directory.name.startswith(STAGE_PREFIX)
         or directory.resolve() != directory
         or list(directory.iterdir()) != [directory / TARGET.name]
@@ -240,7 +245,7 @@ def stage(release, pid, current, version):
     if Path(__file__).resolve() != TARGET / HELPER:
         raise UpdateError("Không tìm thấy trình cập nhật trong ứng dụng.")
     data = download(release)
-    directory = Path(tempfile.mkdtemp(dir=TARGET.parent, prefix=STAGE_PREFIX))
+    directory = Path(tempfile.mkdtemp(dir=storage.directory(storage.UPDATES), prefix=STAGE_PREFIX))
     try:
         verify(unpack(data, directory), version)
         subprocess.Popen(

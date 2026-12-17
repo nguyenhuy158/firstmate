@@ -24,7 +24,7 @@ class DispatchTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name).resolve()
         environment = patch.dict(
-            os.environ, FM_HOME=str(self.home), FM_STATE_OVERRIDE="/bad"
+            os.environ, HOME=str(self.home), FM_HOME=str(self.home), FM_STATE_OVERRIDE="/bad"
         )
         environment.start()
         self.addCleanup(environment.stop)
@@ -124,7 +124,22 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(options["env"]["FM_SEND_SINGLE_ATTEMPT"], "1")
             self.assertNotIn("FM_STATE_OVERRIDE", options["env"])
             self.assertEqual(options["stderr"], subprocess.DEVNULL)
-        self.assertNotIn(b"private", (self.meta.parent / dispatch.DB).read_bytes())
+        self.assertNotIn(b"private", dispatch.receipt_database(self.home).read_bytes())
+
+    def test_private_history_is_separate_for_each_home(self):
+        self.assertEqual(self.send(), dispatch.SENT)
+        database = dispatch.receipt_database(self.home)
+        self.assertTrue(database.is_relative_to(self.home / ".config/firstmate/receipts"))
+        self.assertEqual(database.stat().st_mode & 0o777, 0o600)
+        self.assertFalse((self.meta.parent / dispatch.DB).exists())
+        self.assertFalse(dispatch.receipt_database(self.home / "other").exists())
+
+    def test_unsafe_storage_blocks_dispatch(self):
+        (self.home / ".config").symlink_to(self.home)
+        self.assertEqual(self.send(), dispatch.BLOCKED)
+        self.assertFalse(self.sends)
+        self.assertTrue(dispatch.receipts()["error"])
+        self.assertFalse((self.home / "firstmate").exists())
 
     def test_invalid_and_wrong_targets(self):
         for machine in ("main", "mini", "../../bad", "unknown"):
@@ -243,6 +258,10 @@ class DispatchTests(unittest.TestCase):
                 db.execute(dispatch.RESERVE, (key, key, "other", "legacy-route", dispatch.SENT))
 
         restored = dispatch.main([dispatch.RECEIPTS], BytesIO())["receipts"]
+        current = dispatch.receipt_database(self.home)
+        self.assertNotEqual(current, self.meta.parent / dispatch.DB)
+        self.assertEqual(current.stat().st_mode & 0o777, 0o600)
+        self.assertTrue((self.meta.parent / dispatch.DB).is_file())
         self.assertEqual(len(restored), dispatch.HISTORY_LIMIT + 1)
         self.assertEqual(restored[-1]["id"], FIRST)
         self.assertEqual(restored[-1]["state"], dispatch.UNCERTAIN)

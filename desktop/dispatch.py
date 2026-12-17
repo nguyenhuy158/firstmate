@@ -4,6 +4,8 @@ import re
 import sqlite3
 import subprocess
 import sys
+import stat
+import tempfile
 from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
@@ -12,6 +14,7 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hosts
+import storage
 import tasks
 
 ENV_PREFIX = "FM_"
@@ -170,6 +173,36 @@ def deliver(db, home, machine, request_id, body, address, env):
     return result(SENT, QUEUED)
 
 
+def receipt_database(home, create=False):
+    folder = storage.directory(storage.RECEIPTS / fingerprint(str(home)))
+    target = folder / DB
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        legacy = home / tasks.STATE_DIR / DB
+        try:
+            original = legacy.lstat()
+        except FileNotFoundError:
+            original = None
+        if original is None and not create:
+            return target
+        with tempfile.NamedTemporaryFile(dir=folder) as pending:
+            if original is not None:
+                if not stat.S_ISREG(original.st_mode) or legacy.resolve() != legacy:
+                    raise PermissionError(INVALID)
+                with closing(sqlite3.connect(legacy.as_uri() + READ_ONLY, uri=True)) as source:
+                    with closing(sqlite3.connect(pending.name)) as destination:
+                        source.backup(destination)
+            try:
+                os.link(pending.name, target)
+            except FileExistsError:
+                pass
+        info = target.lstat()
+    if not stat.S_ISREG(info.st_mode) or not storage.private(info):
+        raise PermissionError(INVALID)
+    return target
+
+
 def dispatch(machine, request_id, raw):
     home = Path(os.environ.get(HOME, ""))
     if not home.is_absolute() or not ID.fullmatch(request_id) or len(raw) > MAX_BYTES:
@@ -178,9 +211,8 @@ def dispatch(machine, request_id, raw):
     if not body or NUL in body:
         return result(BLOCKED, INVALID)
     home = home.resolve()
-    db_path = home / tasks.STATE_DIR / DB
     address = route(home, machine)
-    if not address or db_path.resolve() != db_path:
+    if not address:
         return result(BLOCKED, NO_ROUTE)
     env = {
         key: value
@@ -210,6 +242,7 @@ def dispatch(machine, request_id, raw):
         return result(BLOCKED, NO_ROUTE)
     env[EXPECTED_HOST], env[EXPECTED_GENERATION] = address[0], address[-1]
     env[SINGLE_ATTEMPT] = ENABLED
+    db_path = receipt_database(home, create=True)
     with closing(sqlite3.connect(db_path)) as db:
         return deliver(db, home, machine, request_id, body, address, env)
 
@@ -218,9 +251,9 @@ def receipts():
     home = Path(os.environ.get(HOME, ""))
     if not home.is_absolute():
         return {"receipts": [], "error": INVALID}
-    state = home.resolve() / tasks.STATE_DIR
-    db_path = state / DB
-    if db_path.resolve() != db_path:
+    try:
+        db_path = receipt_database(home.resolve())
+    except (OSError, sqlite3.Error):
         return {"receipts": [], "error": INVALID}
     if not db_path.is_file():
         return {"receipts": [], "error": ""}

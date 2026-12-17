@@ -12,6 +12,7 @@ import time
 if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import storage
 from pr_badges import URL, TIMEOUT
 
 HOME = "FM_HOME"
@@ -42,12 +43,13 @@ DELETE = "-"
 SEPARATOR_SIZE = len(b", ")
 CHANGES = "changes"
 FETCHED = "fetched"
-CACHE_DIR = Path("Library/Caches/Firstmate/pr-reader")
+LEGACY = Path("Library/Caches/Firstmate/pr-reader")
+READER = "pr-reader"
+USAGE = "--usage"
+KEY = re.compile(r"[0-9a-f]{64}\.json")
 EXTENSION = ".json"
 ENCODING = "utf-8"
 FILE_MODE = 0o600
-DIRECTORY_MODE = 0o700
-PUBLIC_BITS = 0o077
 MINUTE = 60
 DAY = 24 * 60 * MINUTE
 FRESH = 5 * MINUTE
@@ -92,18 +94,16 @@ def cache_key(home, login, path):
     return hashlib.sha256(inputs.encode(ENCODING)).hexdigest() + EXTENSION
 
 
-def private(info):
-    return info.st_uid == os.getuid() and not info.st_mode & PUBLIC_BITS
-
-
 def cache_file(directory, key):
+    if directory is None:
+        return None
     try:
-        directory.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
+        directory.mkdir(mode=storage.DIRECTORY_MODE, parents=True, exist_ok=True)
         info = directory.lstat()
         if (
             directory.resolve() != directory
             or not stat.S_ISDIR(info.st_mode)
-            or not private(info)
+            or not storage.private(info)
         ):
             return None
         return directory / key
@@ -120,7 +120,7 @@ def load(file, now):
         ) as source:
             info = os.fstat(source.fileno())
             if (
-                not private(info)
+                not storage.private(info)
                 or not stat.S_ISREG(info.st_mode)
                 or info.st_size > MAX_BYTES
             ):
@@ -300,9 +300,61 @@ def read(home, directory, url, action, expected):
     return dict(data=data, warning="" if store(file, data) else NOT_SAVED)
 
 
+def migrate(directory):
+    old = Path.home().resolve() / LEGACY
+    if old.resolve() != old or not old.is_dir() or not storage.private(old.stat()):
+        return
+    now = int(time.time())
+    entries = sorted(
+        (item for item in old.iterdir() if KEY.fullmatch(item.name)),
+        key=lambda item: item.lstat().st_mtime_ns,
+        reverse=True,
+    )
+    for item in entries[:MAX_ENTRIES]:
+        saved = load(item, now)
+        if saved:
+            store(directory / item.name, saved)
+
+
+def cache_directory():
+    try:
+        base = storage.directory(storage.CACHE)
+        target = base / READER
+        if not target.is_symlink() and not target.exists():
+            with tempfile.TemporaryDirectory(dir=base) as staging:
+                folder = Path(staging) / READER
+                folder.mkdir(mode=storage.DIRECTORY_MODE)
+                migrate(folder)
+                try:
+                    folder.rename(target)
+                except OSError:
+                    if not target.is_dir():
+                        raise
+        return storage.directory(storage.CACHE / READER)
+    except (OSError, RuntimeError):
+        return None
+
+
+def usage(directory):
+    if directory is None:
+        return dict(error=storage.UNSAFE)
+    size = count = 0
+    for file in directory.iterdir():
+        if KEY.fullmatch(file.name):
+            info = file.lstat()
+            if stat.S_ISREG(info.st_mode):
+                size += info.st_size
+                count += 1
+    return dict(size=size, count=count, limit=MAX_ENTRIES * MAX_BYTES)
+
+
 if __name__ == "__main__":
     try:
-        result = read(Path(os.environ[HOME]), Path.home() / CACHE_DIR, *sys.argv[1:])
+        cache = cache_directory()
+        if sys.argv[1:] == [USAGE]:
+            result = usage(cache)
+        else:
+            result = read(Path(os.environ[HOME]), cache, *sys.argv[1:])
     except (OSError, ValueError, TypeError, KeyError) as exc:
         result = dict(error=INVALID if str(exc) == INVALID else UNAVAILABLE)
     print(json.dumps(result))

@@ -426,7 +426,11 @@ impl App for Dashboard {
                     self.refresh(ui.waker());
                 }
             });
+            let previous_page = self.page;
             ui.tabs(&mut self.page, &PAGES).line();
+            if previous_page == Page::Settings && self.page != previous_page {
+                self.settings.invalidate_usage();
+            }
             if self.failed {
                 ui.alert(
                     "Dữ liệu có thể đã cũ. Kiểm tra Python 3 và thư mục Firstmate trong Cài đặt.",

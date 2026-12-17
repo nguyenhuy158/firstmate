@@ -130,7 +130,11 @@ class BundleTest(unittest.TestCase):
                 check=True,
             )
             data = archive.read_bytes()
-            work = Path(tempfile.mkdtemp(dir=root, prefix=update.STAGE_PREFIX))
+            profile = patch.object(Path, "home", return_value=root)
+            profile.start()
+            self.addCleanup(profile.stop)
+            staging = update.storage.directory(update.storage.UPDATES)
+            work = Path(tempfile.mkdtemp(dir=staging, prefix=update.STAGE_PREFIX))
             with (
                 patch.object(update, "TARGET", original),
                 patch.object(update, "fetch", return_value=data),
