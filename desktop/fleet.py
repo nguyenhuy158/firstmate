@@ -13,6 +13,8 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hosts
+import maintenance
+import quota
 import tasks
 
 HOME = Path(
@@ -41,6 +43,9 @@ HISTORY_KEY = "history"
 REGISTRY_KEY = "registry"
 MACHINE_KEY = "machine"
 TASKS_KEY = "tasks"
+QUOTA_KEY = "quota"
+DRAINING = "maintenance"
+SINCE = "since"
 KIND_KEY = "kind"
 VALUE_KEY = "value"
 STREAM_OPTION = "--stream"
@@ -140,11 +145,23 @@ def snapshot_events():
             for job in finished:
                 kind, machine = pending.pop(job)
                 value = job.result() if job.exception() is None else None
+                if kind == MACHINE_KEY:
+                    value = {
+                        **(value or {hosts.ONLINE: False}),
+                        **maintenance.collect(HOME, machine),
+                    }
                 yield {KIND_KEY: kind, hosts.HOME: machine, VALUE_KEY: value}
                 if kind == MACHINE_KEY and (
                     machine == hosts.PRIMARY or (value and value[hosts.ONLINE])
                 ):
-                    pending[pool.submit(tasks.collect, HOME, machine, read, BIN)] = (
+                    after = value.get(SINCE) if value.get(DRAINING) else None
+                    pending[pool.submit(quota.collect, machine, read, BIN)] = (
+                        QUOTA_KEY,
+                        machine,
+                    )
+                    pending[
+                        pool.submit(tasks.collect, HOME, machine, read, BIN, after)
+                    ] = (
                         TASKS_KEY,
                         machine,
                     )
@@ -158,6 +175,8 @@ def snapshot():
             result[kind].extend(value or [])
         elif kind == MACHINE_KEY:
             result[event[hosts.HOME]] = value
+        elif kind == QUOTA_KEY:
+            result[event[hosts.HOME]][QUOTA_KEY] = value
         else:
             result[kind] = value
     try:

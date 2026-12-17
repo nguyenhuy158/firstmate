@@ -14,6 +14,7 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hosts
+import maintenance
 import storage
 import tasks
 
@@ -48,6 +49,20 @@ UNKNOWN = "Chưa xác nhận được việc gửi. Kiểm tra biên nhận trư
 INVALID = "Kiểm tra thư mục Firstmate, mã gửi và nội dung công việc."
 NO_ROUTE = "Không xác nhận được đường dẫn đến worker đã đăng ký."
 DB = "desktop-dispatch.sqlite3"
+HELD = "held"
+RESUME = "--resume"
+WAITING = "Đã giữ trong hàng chờ. Gửi lại từ biên nhận sau khi bảo trì."
+SECURE_DELETE = "PRAGMA secure_delete=ON"
+STATE = "state"
+CREATE_QUEUE = """CREATE TABLE IF NOT EXISTS held_jobs
+(id TEXT PRIMARY KEY, machine TEXT NOT NULL, address TEXT NOT NULL, body TEXT NOT NULL)"""
+SAVE_QUEUE = "INSERT INTO held_jobs VALUES (?,?,?,?)"
+GET_QUEUE = "SELECT machine,address,body FROM held_jobs WHERE id=?"
+LIST_QUEUE = "SELECT id,machine FROM held_jobs ORDER BY rowid"
+REMOVE_QUEUE = "DELETE FROM held_jobs WHERE id=?"
+USED = "SELECT 1 FROM receipts WHERE id=?"
+TABLES = "SELECT name FROM sqlite_schema"
+QUEUE_TABLE = "held_jobs"
 RECEIPTS = "--receipts"
 READ_ONLY = "?mode=ro"
 HISTORY_LIMIT = 25
@@ -203,17 +218,45 @@ def receipt_database(home, create=False):
     return target
 
 
-def dispatch(machine, request_id, raw):
+def dispatch(machine, request_id, raw, resume=False):
     home = Path(os.environ.get(HOME, ""))
     if not home.is_absolute() or not ID.fullmatch(request_id) or len(raw) > MAX_BYTES:
         return result(BLOCKED, INVALID)
     body = raw.decode(hosts.ENCODING).strip()
-    if not body or NUL in body:
+    if (not body and not resume) or NUL in body:
         return result(BLOCKED, INVALID)
     home = home.resolve()
     address = route(home, machine)
     if not address:
         return result(BLOCKED, NO_ROUTE)
+    with maintenance.admission(home, machine) as allowed:
+        with closing(sqlite3.connect(receipt_database(home, create=True))) as db:
+            db.execute(SECURE_DELETE)
+            db.execute(CREATE_QUEUE)
+            saved = db.execute(GET_QUEUE, (request_id,)).fetchone()
+            destination = fingerprint(*address)
+            if resume:
+                if not saved or saved[:2] != (machine, destination):
+                    return result(BLOCKED, NO_ROUTE)
+                body = saved[-1]
+            elif saved:
+                return result(BLOCKED, INVALID)
+            if not allowed:
+                if not saved:
+                    with db:
+                        db.execute(CREATE)
+                        if db.execute(USED, (request_id,)).fetchone():
+                            return result(BLOCKED, INVALID)
+                        db.execute(SAVE_QUEUE, (request_id, machine, destination, body))
+                return result(HELD, WAITING)
+            outcome = send_ready(db, home, machine, request_id, body, address)
+            if saved and outcome[STATE] == SENT:
+                with db:
+                    db.execute(REMOVE_QUEUE, (request_id,))
+            return outcome
+
+
+def send_ready(db, home, machine, request_id, body, address):
     env = {
         key: value
         for key, value in os.environ.items()
@@ -242,13 +285,11 @@ def dispatch(machine, request_id, raw):
         return result(BLOCKED, NO_ROUTE)
     env[EXPECTED_HOST], env[EXPECTED_GENERATION] = address[0], address[-1]
     env[SINGLE_ATTEMPT] = ENABLED
-    db_path = receipt_database(home, create=True)
-    with closing(sqlite3.connect(db_path)) as db:
-        return deliver(db, home, machine, request_id, body, address, env)
+    return deliver(db, home, machine, request_id, body, address, env)
 
 
-def receipts():
-    home = Path(os.environ.get(HOME, ""))
+def receipts(home=None):
+    home = home or Path(os.environ.get(HOME, ""))
     if not home.is_absolute():
         return {"receipts": [], "error": INVALID}
     try:
@@ -259,11 +300,13 @@ def receipts():
         return {"receipts": [], "error": ""}
     try:
         with closing(sqlite3.connect(db_path.as_uri() + READ_ONLY, uri=True)) as db:
-            tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema")}
-            if "receipts" not in tables:
-                return {"receipts": [], "error": ""}
-            query = LIST_HISTORY if "dispatch_history" in tables else LEGACY_HISTORY
-            records = db.execute(query, {"pending": UNCERTAIN, "limit": HISTORY_LIMIT}).fetchall()
+            tables = {name for (name,) in db.execute(TABLES)}
+            records = []
+            if QUEUE_TABLE in tables:
+                records.extend((key, machine, HELD) for key, machine in db.execute(LIST_QUEUE))
+            if "receipts" in tables:
+                query = LIST_HISTORY if "dispatch_history" in tables else LEGACY_HISTORY
+                records.extend(db.execute(query, {"pending": UNCERTAIN, "limit": HISTORY_LIMIT}))
     except (OSError, sqlite3.Error):
         return {"receipts": [], "error": "Không đọc được biên nhận gửi."}
     return {
@@ -279,6 +322,8 @@ def main(args, stream):
     try:
         if args == [RECEIPTS]:
             return receipts()
+        if len(args) == 3 and args[0] == RESUME:
+            return dispatch(args[1], args[2], b"", resume=True)
         machine, request_id = args
         return dispatch(machine, request_id, stream.read(MAX_BYTES + 1))
     except (OSError, ValueError, sqlite3.Error):

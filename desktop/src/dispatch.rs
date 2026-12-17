@@ -10,6 +10,7 @@ use std::{
     thread,
 };
 
+const RESUME: &str = "--resume";
 const SCRIPT: &str = "dispatch.py";
 const RECEIPTS_ARG: &str = "--receipts";
 const RANDOM: &str = "/dev/urandom";
@@ -23,6 +24,7 @@ const NOT_CONFIRMED: &str =
 #[serde(rename_all = "lowercase")]
 enum State {
     Sent,
+    Held,
     Uncertain,
     Blocked,
 }
@@ -71,6 +73,7 @@ fn request_id() -> std::io::Result<String> {
 fn submit(home: PathBuf, worker: String, id: String, body: String) -> Option<Receipt> {
     let mut child = python(SCRIPT)
         .env(HOME, home)
+        .args(body.is_empty().then_some(RESUME))
         .args([worker, id])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -84,7 +87,11 @@ fn submit(home: PathBuf, worker: String, id: String, body: String) -> Option<Rec
 }
 
 fn ready(machine: &Machine) -> bool {
-    machine.home != PRIMARY && machine.online && !machine.stale() && machine.verdict.admit
+    machine.home != PRIMARY
+        && !machine.maintenance
+        && machine.online
+        && !machine.stale()
+        && machine.verdict.admit
 }
 
 #[derive(Default)]
@@ -132,7 +139,7 @@ impl Dispatch {
             state: State::Uncertain,
             message: NOT_CONFIRMED.into(),
         });
-        if result.state == State::Sent {
+        if matches!(result.state, State::Sent | State::Held) {
             self.body.clear();
         }
         if result.state != State::Uncertain {
@@ -187,7 +194,9 @@ impl Dispatch {
         }
         ui.card().w_fill().gap(GAP).children(|ui| {
             ui.row().w_fill().items_center().gap(GAP).children(|ui| {
-                ui.text("Biên nhận gửi").font_semibold().text_size(CARD_SIZE);
+                ui.text("Biên nhận gửi")
+                    .font_semibold()
+                    .text_size(CARD_SIZE);
                 if ui
                     .button("Đọc lại biên nhận")
                     .outline()
@@ -207,6 +216,7 @@ impl Dispatch {
                 };
                 ui.text(status).muted();
             }
+            let mut resume = None;
             for receipt in &self.history.receipts {
                 ui.row().w_fill().items_center().gap(SMALL).children(|ui| {
                     ui.text(&receipt.id).selectable();
@@ -216,6 +226,16 @@ impl Dispatch {
                         &receipt.machine
                     });
                     match receipt.state {
+                        State::Held => {
+                            if ui
+                                .button("Gửi lại việc đang chờ")
+                                .outline()
+                                .disabled(self.busy() || !self.body.is_empty())
+                                .clicked()
+                            {
+                                resume = Some((receipt.machine.clone(), receipt.id.clone()));
+                            }
+                        }
                         State::Sent => {
                             ui.badge("Đã vào hộp thư").success();
                         }
@@ -227,6 +247,11 @@ impl Dispatch {
                         }
                     }
                 });
+            }
+            if let Some((worker, id)) = resume {
+                self.worker = worker;
+                self.id = Some(id);
+                self.send(ui, home.to_path_buf());
             }
         });
     }
@@ -248,7 +273,9 @@ impl Dispatch {
                 any = true;
                 ui.row().w_fill().items_center().gap(GAP).children(|ui| {
                     let selected = self.worker == m.home;
-                    let button = ui.button(&m.home).disabled(locked || !ready(m));
+                    let button = ui
+                        .button(&m.home)
+                        .disabled(locked || (!ready(m) && !m.maintenance));
                     if (if selected {
                         button.primary()
                     } else {
@@ -259,7 +286,9 @@ impl Dispatch {
                         self.worker = m.home.clone();
                         self.receipt = None;
                     }
-                    if ready(m) {
+                    if m.maintenance {
+                        ui.badge(crate::maintenance::BADGE).warning();
+                    } else if ready(m) {
                         ui.badge("Sẵn sàng").success();
                         if let Some(count) = m.verdict.free_lanes {
                             ui.text(format!("{count} chỗ trống")).muted();
@@ -276,6 +305,11 @@ impl Dispatch {
                         }
                     }
                 });
+            }
+            if let Some(m) = machines.iter().find(|m| m.home == self.worker)
+                && let Some(message) = crate::quota::warning(m, crate::quota::DEFAULT)
+            {
+                ui.alert(message).warning();
             }
             if !any {
                 ui.text("Chưa có máy từ xa. Kiểm tra đăng ký máy trong Cài đặt.")
@@ -296,9 +330,12 @@ impl Dispatch {
             if oversize {
                 ui.alert("Nội dung vượt giới hạn 16 KiB. Hãy rút gọn trước khi gửi.").warning();
             }
-            let available = machines.iter().any(|m|m.home==self.worker && ready(m));
+            let held = machines.iter().any(|m|m.home==self.worker && m.maintenance);
+            let available = held || machines.iter().any(|m|m.home==self.worker && ready(m));
             let action = if self.pending.is_some() {
                 "Đang kiểm tra và gửi…".into()
+            } else if held {
+                format!("Xếp hàng cho {}", self.worker)
             } else if self.id.is_some() {
                 format!("Thử lại với {}",self.worker)
             } else if self.worker.is_empty() {

@@ -63,6 +63,33 @@ class DispatchTests(unittest.TestCase):
         self.assertNotIn("private", str(result))
         return result["state"]
 
+    def test_maintenance_retains_pinned_request_until_capacity_returns(self):
+        def resume():
+            with patch.object(dispatch.subprocess, "run", side_effect=self.run_tool):
+                return dispatch.main([dispatch.RESUME, MACHINE, FIRST], BytesIO())["state"]
+
+        self.meta.write_text(self.meta.read_text() + "spawn_gen=original\n")
+        original = self.meta.read_text()
+        dispatch.maintenance.change(self.home, MACHINE, "pause")
+        self.assertEqual(self.send(), dispatch.HELD)
+        self.assertEqual(resume(), dispatch.HELD)
+        self.assertEqual(dispatch.receipts()["receipts"], [
+            {"id": FIRST, "machine": MACHINE, "state": "held"}
+        ])
+        with patch.object(dispatch.maintenance, "healthy", return_value=True):
+            dispatch.maintenance.change(self.home, MACHINE, "resume")
+        self.meta.write_text(original.replace("original", "different"))
+        self.assertEqual(resume(), dispatch.BLOCKED)
+        self.meta.write_text(original)
+        self.capacity = json.dumps({"home": MACHINE, "verdict": {"admit": False}})
+        self.assertEqual(resume(), dispatch.BLOCKED)
+        self.assertFalse(self.sends)
+        self.capacity = CAPACITY
+        self.assertEqual(resume(), dispatch.SENT)
+        self.assertEqual(resume(), dispatch.BLOCKED)
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(self.sends[0][0][-2:], [FIRST, dispatch.PREFIX + TASK.decode()])
+
     def test_updated_transport_allows_first_dispatch(self):
         self.assertEqual(self.send(), "sent")
         self.assertEqual(len(self.sends), 1)
